@@ -1,0 +1,410 @@
+/* ═══════════════════════════════════════════════════════════
+   MAPA DE PRCs  ·  PRC > Quadrante > Quadra  ·  Download offline
+   (script clássico: usa as variáveis globais do index.html)
+   ═══════════════════════════════════════════════════════════ */
+(function () {
+'use strict';
+
+// De onde vêm os arquivos. No site (GitHub Pages) é a mesma pasta.
+// No app Android (Capacitor, endereço "localhost") busca no site publicado.
+const REMOTO = 'https://miguelmarqueslima10-del.github.io/fiscais-itaqua/';
+const BASE = (typeof window.ARQUIVOS_BASE === 'string') ? window.ARQUIVOS_BASE
+           : ((location.hostname === 'localhost' && !location.port) ? REMOTO : '');
+const CN = 'fiscais-arquivos-v1';
+
+let IDX = null, ALLQ = [], BYID = new Map(), TOT = null;
+let bairroPrc = [];
+let tela = { t: 'mapa' };
+let qPrc = '', qPq = '', cancelar = false, baixando = false;
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pl = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().trim();
+function fmt(b) {
+  if (b >= 1e9) return (b / 1e9).toLocaleString('pt-BR', { maximumFractionDigits: 2 }) + ' GB';
+  if (b >= 1e6) return (b / 1e6).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' MB';
+  return Math.max(1, Math.round(b / 1e3)) + ' KB';
+}
+
+// ─────────────── ÍNDICE ───────────────
+async function carregarIndice() {
+  try {
+    const r = await fetch(BASE + 'data/index.json', { cache: 'no-cache' });
+    if (!r.ok) throw new Error('http ' + r.status);
+    const txt = await r.text();
+    try { localStorage.setItem('idx_cache', txt); } catch (e) {}
+    IDX = JSON.parse(txt);
+  } catch (e) {
+    try { IDX = JSON.parse(localStorage.getItem('idx_cache')); } catch (_) { IDX = null; }
+  }
+  if (IDX) preparar();
+  return !!IDX;
+}
+function preparar() {
+  ALLQ = []; BYID = new Map();
+  TOT = { prc: { n: 0, b: 0 }, pq: { n: 0, b: 0 } };
+  for (const k in IDX.prcs) { TOT.prc.n++; TOT.prc.b += IDX.prcs[k].s || 0; }
+  for (const p in IDX.quadras) for (const a in IDX.quadras[p]) for (const n in IDX.quadras[p][a]) {
+    const arqs = IDX.quadras[p][a][n];
+    const q = { id: `${p}-${a}-${n}`, p, a, n, arqs };
+    ALLQ.push(q); BYID.set(q.id, q);
+    arqs.forEach(x => { TOT.pq.n++; TOT.pq.b += x.s || 0; });
+  }
+  ALLQ.sort((x, y) => x.id < y.id ? -1 : 1);
+}
+function codigosPrc() {
+  return [...new Set([...Object.keys(IDX.prcs), ...Object.keys(IDX.quadras)])].sort();
+}
+
+// ─────────────── ARQUIVOS (cache offline) ───────────────
+async function urlArq(path) {
+  const full = BASE + path;
+  try {
+    if (window.caches) {
+      const c = await caches.open(CN);
+      const m = await c.match(full);
+      if (m) return URL.createObjectURL(await m.blob());
+    }
+  } catch (e) {}
+  return full;
+}
+async function mostrarNoVisor(area, arq) {
+  area.innerHTML = '<div class="m-vazio">Carregando…</div>';
+  area._zoom = 1;
+  const u = await urlArq(arq.f);
+  area.dataset.url = u;
+  if (/\.pdf$/i.test(arq.f)) { area.innerHTML = `<iframe src="${u}"></iframe>`; return; }
+  const im = new Image();
+  im.alt = ''; im.style.width = '100%';
+  im.onload = () => { area.innerHTML = ''; area.appendChild(im); };
+  im.onerror = () => { area.innerHTML = '<div class="m-vazio" style="color:#ddd">⚠️ Não foi possível abrir este arquivo.<br>Conecte à internet ou use “⬇️ Arquivos” para baixar.</div>'; };
+  im.src = u;
+}
+window.zoomV = (id, f) => {
+  const a = $(id); const im = a && a.querySelector('img'); if (!im) return;
+  a._zoom = Math.min(6, Math.max(1, (a._zoom || 1) * f));
+  im.style.width = (a._zoom * 100) + '%';
+};
+window.abrirExterno = id => { const a = $(id); if (a && a.dataset.url) window.open(a.dataset.url, '_blank'); };
+
+// ─────────────── TELA DO MAPA ───────────────
+window.abrirMapa = async function () {
+  $('mapaTela').classList.add('aberta');
+  if (!IDX) await carregarIndice();
+  tela = { t: 'mapa' };
+  renderTopo(); renderCorpo();
+};
+window.mapaVoltar = function () {
+  if (tela.t === 'prc') { tela = { t: 'mapa' }; renderTopo(); renderCorpo(); }
+  else $('mapaTela').classList.remove('aberta');
+};
+function cab(titulo, extra) {
+  return `<div class="m-linha">
+    <button class="m-voltar" onclick="mapaVoltar()">←</button>
+    <div class="m-titulo">${titulo}</div>
+    <button class="m-baixar" onclick="abrirDownload()">⬇️ Arquivos</button>
+  </div>${extra || ''}`;
+}
+function renderTopo() {
+  const t = $('mapaTopo');
+  if (!IDX) { t.innerHTML = cab('🗺️ Mapa'); return; }
+  if (tela.t === 'mapa') {
+    t.innerHTML = cab('🗺️ Mapa de PRCs', `<div class="m-busca" style="flex-direction:column">
+      <input id="buscaPrc" placeholder="🔎 Pesquisar PRC (ex: 44433)" inputmode="numeric" autocomplete="off" value="${esc(qPrc)}">
+      <input id="buscaPq" placeholder="🔎 Pesquisar Planta Quadra (ex: 44433-21-26)" autocomplete="off" value="${esc(qPq)}"></div>`);
+    $('buscaPrc').oninput = e => { qPrc = e.target.value; renderCorpo(); };
+    $('buscaPrc').onkeydown = e => {
+      if (e.key !== 'Enter') return;
+      const m = codigosPrc().filter(c => c.includes(qPrc.trim()));
+      if (qPrc.trim() && m.length === 1) abrirPrc(m[0]);
+    };
+    $('buscaPq').oninput = e => { qPq = e.target.value; renderCorpo(); };
+  } else {
+    t.innerHTML = cab('PRC ' + tela.prc, `<div class="m-busca">
+      <input id="buscaQ" placeholder="🔎 Pesquisar Planta Quadra nesta PRC (ex: 21-26)" autocomplete="off" value="${esc(tela.q || '')}"></div>`);
+    $('buscaQ').oninput = e => { tela.q = e.target.value; renderCorpo(); };
+  }
+}
+function consultaQ(txt) { return txt.trim().replace(/[^\d]+/g, '-').replace(/^-|-$/g, ''); }
+
+function renderCorpo() {
+  const c = $('mapaCorpo');
+  if (!IDX) {
+    c.innerHTML = `<div class="m-vazio">Não foi possível carregar o índice de PRCs.<br>Conecte à internet e tente de novo.</div>`;
+    return;
+  }
+  if (tela.t === 'mapa') return corpoMapa(c);
+  return corpoPrc(c);
+}
+
+function corpoMapa(c) {
+  const q = consultaQ(qPq);
+  if (qPq.trim().length >= 2 && q) {
+    const r = ALLQ.filter(x => x.id.includes(q));
+    c.innerHTML = `<div class="m-aviso">${r.length} planta(s) encontrada(s)${r.length > 80 ? ' — mostrando 80, refine a busca' : ''}</div>` +
+      (r.slice(0, 80).map(x => `<div class="m-res" onclick="abrirQuadra('${x.id}')">📐 <b>${x.id}</b>
+        <span class="tag">PRC ${x.p}${x.arqs.length ? '' : ' · pendente'}</span></div>`).join('') ||
+        '<div class="m-vazio">Nenhuma planta com esse número.</div>');
+    return;
+  }
+  const codes = codigosPrc();
+  const grupos = {};
+  codes.forEach(k => (grupos[k.slice(0, 4)] = grupos[k.slice(0, 4)] || []).push(k));
+  const busca = qPrc.trim();
+  const blocos = Object.keys(grupos).sort().map(g => {
+    let cel = '';
+    for (let d = 1; d <= 4; d++) {
+      const k = g + d;
+      if (!grupos[g].includes(k)) { cel += '<div class="m-prc vazio"></div>'; continue; }
+      const nq = Object.values(IDX.quadras[k] || {}).reduce((s, o) => s + Object.keys(o).length, 0);
+      const cls = (IDX.prcs[k] ? '' : ' sem-mapa') + (busca ? (k.includes(busca) ? ' achou' : ' apagado') : '');
+      cel += `<div class="m-prc${cls}" onclick="abrirPrc('${k}')">${k}<small>${pl(nq, 'quadra')}</small></div>`;
+    }
+    return `<div class="m-bloco"><div class="m-bloco-nome">${g}x</div><div class="m-bloco-grade">${cel}</div></div>`;
+  }).join('');
+  c.innerHTML = `<div class="m-aviso">Toque numa PRC para abrir o mapa dela. Disposição <b>esquemática</b>: o último número da PRC (1 a 4) indica o canto, e PRCs com borda amarela ainda não têm arquivo do mapa.</div>
+    <div class="m-quadro">${blocos}</div>`;
+}
+
+window.abrirPrc = function (p) {
+  $('mapaTela').classList.add('aberta');
+  const abrir = () => { tela = { t: 'prc', prc: p, qd: null, q: '' }; renderTopo(); renderCorpo(); };
+  if (!IDX) carregarIndice().then(abrir); else abrir();
+  if (window.fecharModal) fecharModal();
+};
+
+function corpoPrc(c) {
+  const p = tela.prc, info = IDX.prcs[p], qd = IDX.quadras[p] || {};
+  const busca = consultaQ(tela.q || '');
+  if (busca) {
+    const r = ALLQ.filter(x => x.p === p && (x.id.includes(p + '-' + busca) || x.id.includes(busca)));
+    c.innerHTML = `<div class="m-aviso">${r.length} planta(s) nesta PRC</div>` +
+      (r.map(x => `<div class="m-res" onclick="abrirQuadra('${x.id}')">📐 <b>${x.id}</b><span class="tag">${x.arqs.length ? '' : 'pendente'}</span></div>`).join('') ||
+        '<div class="m-vazio">Nenhuma planta com esse número nesta PRC.</div>');
+    return;
+  }
+  let h = info
+    ? `<div class="m-visor"><div class="m-visor-area" id="visorPrc"></div>
+        <div class="m-visor-barra"><button onclick="zoomV('visorPrc',1.4)">＋</button><button onclick="zoomV('visorPrc',1/1.4)">－</button><button onclick="abrirExterno('visorPrc')">↗</button></div></div>`
+    : `<div class="m-visor"><div class="m-vazio" style="color:#ddd">O arquivo do mapa da PRC ${p} ainda não foi enviado.</div></div>`;
+  const ks = Object.keys(qd);
+  const linhas = Math.max(6, ...ks.map(k => +k[0]));
+  h += `<div class="m-sec">📍 Quadrantes — toque para ver as quadras</div><div class="m-quads">`;
+  for (let r = 1; r <= linhas; r++) for (let col = 1; col <= 4; col++) {
+    const k = '' + r + col, ex = qd[k];
+    h += ex ? `<div class="m-q${tela.qd === k ? ' ativo' : ''}" onclick="escolherQuadrante('${k}')">${k}<small>${pl(Object.keys(ex).length, 'quadra')}</small></div>`
+            : `<div class="m-q off">${k}</div>`;
+  }
+  h += '</div>';
+  if (tela.qd && qd[tela.qd]) {
+    h += `<div class="m-sec">📐 Quadras do quadrante ${tela.qd}</div><div class="m-lista">` +
+      Object.keys(qd[tela.qd]).sort().map(n => {
+        const id = `${p}-${tela.qd}-${n}`, ok = qd[tela.qd][n].length > 0;
+        return `<div class="m-quadra ${ok ? 'ok' : 'pend'}" onclick="abrirQuadra('${id}')">${n}<small>${ok ? '✔ abrir' : 'em conversão'}</small></div>`;
+      }).join('') + '</div>';
+  }
+  c.innerHTML = h;
+  if (info) mostrarNoVisor($('visorPrc'), { f: info.f });
+}
+window.escolherQuadrante = function (k) {
+  tela.qd = tela.qd === k ? null : k;
+  const st = $('mapaCorpo').scrollTop;
+  renderCorpo();
+  if (tela.qd) { const s = document.querySelectorAll('#mapaCorpo .m-sec')[1]; if (s) s.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+  else $('mapaCorpo').scrollTop = st;
+};
+
+// ─────────────── TELA DA QUADRA ───────────────
+window.abrirQuadra = function (id) {
+  const q = BYID.get(id); if (!q) return;
+  $('quadraTela').classList.add('aberta');
+  $('quadraTitulo').textContent = 'Quadra ' + id;
+  const abas = $('quadraAbas'), area = $('visorQuadra');
+  if (!q.arqs.length) {
+    abas.style.display = 'none';
+    area.innerHTML = `<div class="m-vazio" style="color:#ddd">📐 A planta da quadra ${id} ainda não foi convertida.<br><br>Ela existe só em DWG. Exporte para PDF e rode o script de preparação.</div>`;
+    area.dataset.url = ''; return;
+  }
+  if (q.arqs.length > 1) {
+    abas.style.display = 'flex';
+    abas.innerHTML = q.arqs.map((a, i) => `<button class="${i ? '' : 'ativo'}" data-i="${i}">${esc(a.t || 'Folha ' + (i + 1))}</button>`).join('');
+    abas.onclick = e => {
+      const b = e.target.closest('button'); if (!b) return;
+      abas.querySelectorAll('button').forEach(x => x.classList.remove('ativo')); b.classList.add('ativo');
+      mostrarNoVisor(area, q.arqs[+b.dataset.i]);
+    };
+  } else abas.style.display = 'none';
+  mostrarNoVisor(area, q.arqs[0]);
+};
+window.fecharQuadra = () => $('quadraTela').classList.remove('aberta');
+
+// ─────────────── BAIRRO: Google Maps ou PRC ───────────────
+function prcsDoBairro(b) {
+  const e = bairroPrc.find(x => norm(x.b) === norm(b));
+  return e ? e.p : [];
+}
+window.escolherBairro = function (b) {
+  const ps = prcsDoBairro(b);
+  const sub = ps.length ? `${ps.length === 1 ? 'PRC' : 'PRCs'} ${ps.join(', ')}` : 'Nenhuma PRC vinculada a este bairro ainda';
+  abrirModal('📍 ' + esc(b), `
+    <button class="bairro-opcao" onclick="fecharModal();abrirMaps('${b.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}')">
+      <span class="ic">🗺️</span><div>Abrir no Google Maps<small>Ver a localização do bairro</small></div></button>
+    <button class="bairro-opcao" ${ps.length ? '' : 'style="opacity:.55"'} onclick="prcDoBairro('${ps.join(',')}')">
+      <span class="ic">📘</span><div>Abrir a(s) PRC(s) do bairro<small>${esc(sub)}</small></div></button>
+    <div id="prcEscolha"></div>
+    ${ps.length ? '' : '<p class="d-nota">O administrador pode vincular o bairro às PRCs em ⚙️ Gerenciar → “Vincular bairros às PRCs”.</p>'}`);
+};
+window.prcDoBairro = function (lista) {
+  const ps = lista ? lista.split(',') : [];
+  if (!ps.length) { toast('Este bairro ainda não tem PRC vinculada.'); return; }
+  if (ps.length === 1) { abrirPrc(ps[0]); return; }
+  $('prcEscolha').innerHTML = `<div class="m-sec">Escolha a PRC</div><div class="prc-chips">` +
+    ps.map(p => `<button onclick="abrirPrc('${p}')">${p}</button>`).join('') + '</div>';
+};
+
+// ─────────────── ADMIN: vincular bairros às PRCs ───────────────
+window.abrirVincular = function () {
+  const linhas = bairroPrc.map(x => `${x.b} = ${x.p.join(', ')}`).join('\n');
+  abrirModal('🔗 Vincular bairros às PRCs', `
+    <p class="d-nota" style="margin-top:0">Uma linha por bairro: <b>NOME DO BAIRRO = 44433, 44434</b></p>
+    <textarea id="vincTxt" rows="12" style="font-size:12px;font-family:monospace;white-space:pre">${esc(linhas)}</textarea>
+    <button class="btn btn-gray" style="width:100%;margin-top:10px" onclick="vincPreencher()">📋 Listar todos os bairros (sem vínculo)</button>
+    <div id="vincErro" class="erro-msg"></div>
+    <div class="btn-row"><button class="btn btn-gray" onclick="abrirGerenciar()">Cancelar</button>
+    <button class="btn btn-blue" onclick="vincSalvar()">Salvar</button></div>`);
+};
+window.vincPreencher = function () {
+  const ja = new Map(bairroPrc.map(x => [norm(x.b), x]));
+  const todos = [...new Set(areas.flatMap(a => a.bairros))].sort();
+  $('vincTxt').value = todos.map(b => { const e = ja.get(norm(b)); return `${b} = ${e ? e.p.join(', ') : ''}`; }).join('\n');
+};
+window.vincSalvar = async function () {
+  const lista = [], desconhecidas = new Set(), known = IDX ? new Set(codigosPrc()) : null;
+  $('vincTxt').value.split('\n').forEach(l => {
+    const i = l.lastIndexOf('='); if (i < 0) return;
+    const b = l.slice(0, i).trim(), p = [...new Set(l.slice(i + 1).match(/\d{5}/g) || [])];
+    if (!b || !p.length) return;
+    p.forEach(x => { if (known && !known.has(x)) desconhecidas.add(x); });
+    lista.push({ b, p });
+  });
+  try {
+    const { doc, setDoc } = window._fbModules;
+    await setDoc(doc(window._db, 'config', 'bairro_prc'), { lista });
+    bairroPrc = lista;
+    try { localStorage.setItem('bairro_prc', JSON.stringify(lista)); } catch (e) {}
+    fecharModal();
+    toast(`✅ ${lista.length} bairro(s) vinculados` + (desconhecidas.size ? ` · PRC sem arquivo: ${[...desconhecidas].join(', ')}` : ''), true);
+  } catch (e) { $('vincErro').textContent = 'Não foi possível salvar. Verifique a internet.'; }
+};
+
+// ─────────────── DOWNLOAD OFFLINE ───────────────
+function lista(esc_) {
+  const out = [];
+  if (!IDX) return out;
+  for (const k in IDX.prcs) out.push({ f: IDX.prcs[k].f, s: IDX.prcs[k].s || 0 });
+  if (esc_ === 'tudo') ALLQ.forEach(q => q.arqs.forEach(a => out.push({ f: a.f, s: a.s || 0 })));
+  return out;
+}
+window.abrirDownload = async function () {
+  if (!IDX && !(await carregarIndice())) { toast('Conecte à internet para ver os arquivos.'); return; }
+  let livre = '';
+  try { const e = await navigator.storage.estimate(); livre = `<div class="d-linha"><span>💾 Espaço livre no aparelho</span><b>≈ ${fmt(e.quota - e.usage)}</b></div>`; } catch (e) {}
+  const total = TOT.prc.b + TOT.pq.b;
+  const feito = localStorage.getItem('dl_tudo') ? 'tudo' : (localStorage.getItem('dl_prc') ? 'prc' : '');
+  abrirModal('⬇️ Arquivos do aplicativo', `
+    <p style="font-size:14px;color:#555;margin-bottom:6px">Para abrir mapas e plantas sem depender da internet, o app baixa os arquivos para o aparelho <b>uma única vez</b>.</p>
+    <div class="d-linha"><span>📘 PRCs (mapas) · ${TOT.prc.n} arquivos</span><b>${fmt(TOT.prc.b)}</b></div>
+    <div class="d-linha"><span>📐 Plantas de quadra · ${TOT.pq.n} arquivos</span><b>${fmt(TOT.pq.b)}</b></div>
+    <div class="d-linha" style="font-weight:700"><span>Total ocupado no aparelho</span><b style="font-size:16px">${fmt(total)}</b></div>
+    ${livre}
+    ${feito ? `<p class="d-nota" style="color:var(--green)">✔ ${feito === 'tudo' ? 'Tudo já foi baixado' : 'PRCs já baixadas'} neste aparelho.</p>` : ''}
+    ${IDX.estimado ? '<p class="d-nota">⚠️ Tamanhos estimados. Os valores finais aparecem depois que os arquivos convertidos forem publicados.</p>' : ''}
+    <div id="dlProg" style="display:none"><div class="d-barra"><i id="dlBar"></i></div><div class="d-nota" id="dlTxt" style="margin-top:0"></div></div>
+    <div class="btn-row" id="dlBtns" style="flex-direction:column">
+      <button class="btn btn-blue" onclick="baixar('tudo')">⬇️ Baixar tudo (${fmt(total)})</button>
+      <button class="btn btn-green" onclick="baixar('prc')">📘 Baixar só as PRCs (${fmt(TOT.prc.b)})</button>
+      <button class="btn btn-gray" onclick="dlFechar()">Agora não — abrir conforme eu usar</button>
+    </div>
+    <p class="d-nota">Dica: use Wi-Fi. Sem baixar, cada arquivo é carregado na hora em que você abre e precisa de internet.</p>`);
+};
+window.dlFechar = function () {
+  if (baixando) { cancelar = true; }
+  try { localStorage.setItem('dlVisto', '1'); } catch (e) {}
+  fecharModal();
+};
+window.baixar = async function (modo) {
+  if (baixando) return;
+  try { localStorage.setItem('dlVisto', '1'); } catch (e) {}
+  if (!window.caches) { toast('Este navegador não permite guardar arquivos.'); return; }
+  const itens = lista(modo), totB = itens.reduce((s, x) => s + x.s, 0);
+  baixando = true; cancelar = false;
+  $('dlBtns').innerHTML = '<button class="btn btn-gray" onclick="dlFechar()">Cancelar</button>';
+  $('dlProg').style.display = 'block';
+  try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}
+  const cache = await caches.open(CN);
+  let n = 0, b = 0, falhas = 0, i = 0;
+  const atualiza = () => {
+    if (!$('dlBar')) return;
+    $('dlBar').style.width = (itens.length ? n / itens.length * 100 : 100) + '%';
+    $('dlTxt').textContent = `${n} de ${itens.length} arquivos · ${fmt(b)} de ${fmt(totB)}` + (falhas ? ` · ${falhas} falha(s)` : '');
+  };
+  async function um() {
+    while (i < itens.length && !cancelar) {
+      const it = itens[i++], url = BASE + it.f;
+      try {
+        if (!(await cache.match(url))) {
+          const r = await fetch(url);
+          if (!r.ok) throw new Error(r.status);
+          await cache.put(url, r);
+        }
+        b += it.s;
+      } catch (e) { falhas++; }
+      n++; atualiza();
+    }
+  }
+  atualiza();
+  await Promise.all([um(), um(), um(), um()]);
+  baixando = false;
+  if (!$('dlTxt')) return;
+  if (cancelar) { toast('Download cancelado. O que já foi baixado fica guardado.'); return; }
+  if (!falhas) { try { localStorage.setItem(modo === 'tudo' ? 'dl_tudo' : 'dl_prc', '1'); if (modo === 'tudo') localStorage.setItem('dl_prc', '1'); } catch (e) {} }
+  $('dlBtns').innerHTML = '<button class="btn btn-blue" onclick="fecharModal()">Concluir</button>';
+  $('dlTxt').innerHTML = falhas
+    ? `⚠️ ${n - falhas} baixados, <b>${falhas} não encontrados</b> (provavelmente ainda não publicados). Os demais já funcionam sem internet.`
+    : `✅ Pronto! ${n} arquivos (${fmt(b)}) guardados no aparelho.`;
+};
+
+// ─────────────── FIREBASE: vínculos bairro → PRC ───────────────
+let ligado = false;
+function ligarFirebase() {
+  if (ligado || !window._db || !window._fbModules) return;
+  ligado = true;
+  const { doc, onSnapshot } = window._fbModules;
+  onSnapshot(doc(window._db, 'config', 'bairro_prc'), s => {
+    if (!s.exists()) return;
+    bairroPrc = s.data().lista || [];
+    try { localStorage.setItem('bairro_prc', JSON.stringify(bairroPrc)); } catch (e) {}
+  }, () => {});
+}
+try { bairroPrc = JSON.parse(localStorage.getItem('bairro_prc') || '[]'); } catch (e) { bairroPrc = []; }
+window.addEventListener('firebase-ready', ligarFirebase);
+ligarFirebase();
+
+// ─────────────── INÍCIO ───────────────
+carregarIndice().then(ok => {
+  if (ok && !localStorage.getItem('dlVisto')) setTimeout(() => window.abrirDownload(), 900);
+});
+// Sem internet / Firebase fora do ar: mostra as áreas padrão em vez de ficar carregando
+setTimeout(() => {
+  try {
+    if (!areas.length) { areas = AREAS_INICIAIS; renderizar(); }
+  } catch (e) {}
+}, 5000);
+
+// Permite instalar o app e abrir o "casco" sem internet
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+}
+
+})();

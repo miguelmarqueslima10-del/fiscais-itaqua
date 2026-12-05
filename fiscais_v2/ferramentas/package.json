@@ -1,0 +1,8 @@
+{
+  "name": "preparar-arquivos-fiscais",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Converte TIF para WebP e gera o indice das PRCs e plantas de quadra",
+  "dependencies": { "sharp": "^0.33.5" }
+}
