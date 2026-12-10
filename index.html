@@ -265,6 +265,7 @@
       .overlay { align-items: center; }
     }
   </style>
+  <link rel="stylesheet" href="mapa.css"/>
 </head>
 <body>
 
@@ -289,6 +290,12 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
       </button>
     </div>
+  </div>
+
+  <div style="display:flex;gap:8px;align-items:flex-start">
+    <button class="btn-mapa-grande" style="flex:1" onclick="abrirMapa()">🗺️ Mapa</button>
+    <button class="m-baixar" style="margin:2px 0 10px;padding:12px 10px" onclick="abrirZoneamento()">🏙️ Zoneamento</button>
+    <button class="m-baixar" style="margin:2px 0 10px;padding:12px 10px" onclick="abrirDownload()">⬇️ Arquivos</button>
   </div>
 
   <div class="stats">
@@ -429,7 +436,7 @@ function renderizar() {
       const hl = hlBairro && b.toLowerCase().includes(t);
       return `<span class="chip${hl ? ' hl' : ''}"
         style="${hl ? `background:${c.chip};color:${c.fg}` : ''}"
-        onclick="abrirMaps('${b.replace(/'/g,"\\'")}')">
+        onclick="escolherBairro('${b.replace(/'/g,"\\'")}')">
         ${b} ↗
       </span>`;
     }).join('');
@@ -440,7 +447,7 @@ function renderizar() {
         <span class="bairros-count">${a.bairros.length} bairros</span>
       </div>
       <div class="card-divider"></div>
-      <div class="card-hint">📍 Toque num bairro para abrir no Google Maps</div>
+      <div class="card-hint">📍 Toque num bairro: Google Maps ou PRC</div>
       <div class="chips-wrap">${chips}</div>
     </div>`;
   }).join('');
@@ -611,7 +618,8 @@ function abrirGerenciar() {
 
   abrirModal('⚙️ Gerenciar Áreas', `
     ${lista}
-    <button class="btn btn-blue" style="width:100%;margin-top:12px" onclick="adicionarArea()">➕ Nova Área</button>
+    <button class="btn btn-gray" style="width:100%;margin-top:12px" onclick="abrirVincular()">🔗 Vincular bairros às PRCs</button>
+    <button class="btn btn-blue" style="width:100%;margin-top:8px" onclick="adicionarArea()">➕ Nova Área</button>
   `);
 }
 
@@ -716,5 +724,20 @@ function toast(msg, green=false) {
   setTimeout(() => el.remove(), 3000);
 }
 </script>
+<!-- Mapa de PRCs -->
+<div id="mapaTela"><div class="m-topo" id="mapaTopo"></div><div class="m-corpo" id="mapaCorpo"></div></div>
+
+<!-- Planta da quadra -->
+<div id="quadraTela">
+  <div class="m-topo"><div class="m-linha"><button class="m-voltar" onclick="fecharQuadra()">←</button><div class="m-titulo" id="quadraTitulo"></div></div></div>
+  <div class="q-abas" id="quadraAbas" style="display:none"></div>
+  <div class="m-visor">
+    <div class="m-visor-area" id="visorQuadra"></div>
+    <div class="m-visor-barra"><button onclick="zoomV('visorQuadra',1.4)">＋</button><button onclick="zoomV('visorQuadra',1/1.4)">－</button><button onclick="abrirExterno('visorQuadra')">↗</button></div>
+  </div>
+</div>
+
+<script src="config.js"></script>
+<script src="mapa.js"></script>
 </body>
 </html>

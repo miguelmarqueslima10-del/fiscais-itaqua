@@ -1,8 +1,9 @@
 {
   "name": "Fiscais Itaquaquecetuba",
   "short_name": "Fiscais Itaqua",
-  "description": "Sistema de Consulta de Fiscais - Itaquaquecetuba SP",
-  "start_url": "/",
+  "description": "Fiscais, bairros, PRCs e plantas de quadra de Itaquaquecetuba",
+  "start_url": "./",
+  "scope": "./",
   "display": "standalone",
   "background_color": "#F0F2F5",
   "theme_color": "#0D3B66",
