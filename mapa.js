@@ -120,45 +120,72 @@ async function abrirPdfNoApp(area, u, arq) {
   const lib = await carregarPdfJs();
   const doc = await lib.getDocument({ url: u, disableRange: true, disableStream: true }).promise;
   const page = await doc.getPage(1);
-  const vp = page.getViewport({ scale: 1 });
   area._tipo = 'pdf';
-  area._pdf = { doc, page, vp, w: 0, tarefa: null, seq: 0 };
-  area._ratio = vp.height / vp.width;
+  area._pdf = { doc, page, wrap: null, base: null, tile: null, tarefa: null, seq: 0, rotBase: -1, chave: '' };
   area.innerHTML = '<div class="rot-wrap"></div>';
-  await renderPdf(area, true);
+  area._pdf.wrap = area.firstChild;
+  if (!area._rolagem) { area._rolagem = true; area.addEventListener('scroll', () => agendarRenderPdf(area), { passive: true }); }
+  layoutV(area);
+  await renderBase(area);
+  await renderTile(area);
 }
-// largura (em pixels) que a página precisa ter para ficar nítida na tela
-function larguraAlvoPdf(area) {
-  const r = area._ratio || 1, z = area._zoom || 1, W = area.clientWidth || 360;
-  const css = (area._rot % 2) ? (W * z) / r : W * z;
-  const dpr = Math.min(window.devicePixelRatio || 1, 3);
-  const teto = Math.sqrt(16e6 / r);               // limite de memória do celular
-  return Math.max(600, Math.min(css * dpr, teto, 6000));
-}
-async function renderPdf(area, primeira) {
+const rotPdf = (area) => ((area._pdf.page.rotate || 0) + (area._rot || 0) * 90) % 360;
+// camada de baixo: a página inteira em resolução média (aparece enquanto a nítida carrega)
+async function renderBase(area) {
   const p = area._pdf; if (!p) return;
-  const alvo = larguraAlvoPdf(area);
-  if (!primeira && p.w && alvo <= p.w * 1.1 && alvo >= p.w * 0.5) return;   // já está nítido
+  const vp0 = p.page.getViewport({ scale: 1, rotation: rotPdf(area) });
+  const px = Math.min(1500, Math.max(700, (area.clientWidth || 360) * Math.min(window.devicePixelRatio || 1, 2)));
+  const vp = p.page.getViewport({ scale: px / vp0.width, rotation: rotPdf(area) });
+  const c = document.createElement('canvas');
+  c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+  await p.page.render({ canvasContext: c.getContext('2d'), viewport: vp, background: 'rgb(255,255,255)' }).promise;
+  if (area._pdf !== p) return;
+  c.className = 'pdf-base';
+  if (p.base) p.base.remove();
+  p.base = c; p.rotBase = area._rot || 0;
+  p.wrap.insertBefore(c, p.wrap.firstChild);
+}
+// camada de cima: só o pedaço que está na tela, desenhado na resolução exata (sempre nítido)
+async function renderTile(area) {
+  const p = area._pdf; if (!p || !p.Wc) return;
+  const ar = area.getBoundingClientRect(), wr = p.wrap.getBoundingClientRect();
+  const vx0 = Math.max(0, ar.left - wr.left), vy0 = Math.max(0, ar.top - wr.top);
+  const vx1 = Math.min(p.Wc, ar.right - wr.left), vy1 = Math.min(p.Hc, ar.bottom - wr.top);
+  if (vx1 <= vx0 || vy1 <= vy0) return;
+  const mx = (vx1 - vx0) * 0.3, my = (vy1 - vy0) * 0.3;
+  const tx = Math.max(0, Math.floor(vx0 - mx)), ty = Math.max(0, Math.floor(vy0 - my));
+  const tw = Math.min(p.Wc, Math.ceil(vx1 + mx)) - tx, th = Math.min(p.Hc, Math.ceil(vy1 + my)) - ty;
+  let k = Math.min(window.devicePixelRatio || 1, 3);
+  if (tw * th * k * k > 12e6) k = Math.sqrt(12e6 / (tw * th));
+  const chave = [area._rot, Math.round(p.Wc), tx, ty, tw, th, k.toFixed(2)].join('|');
+  if (chave === p.chave) return;
   const meu = ++p.seq;
   if (p.tarefa) { try { p.tarefa.cancel(); } catch (e) {} }
   const c = document.createElement('canvas');
-  const vp = p.page.getViewport({ scale: alvo / p.vp.width });
-  c.width = Math.round(vp.width); c.height = Math.round(vp.height);
-  const tarefa = p.page.render({ canvasContext: c.getContext('2d'), viewport: vp, background: 'rgb(255,255,255)' });
+  c.width = Math.max(1, Math.ceil(tw * k)); c.height = Math.max(1, Math.ceil(th * k));
+  const vp = p.page.getViewport({ scale: (p.Wc / p.vp0.width) * k, rotation: rotPdf(area) });
+  const tarefa = p.page.render({ canvasContext: c.getContext('2d'), viewport: vp, transform: [1, 0, 0, 1, -tx * k, -ty * k], background: 'rgb(255,255,255)' });
   p.tarefa = tarefa;
-  try { await tarefa.promise; } catch (e) { if (meu !== p.seq) return; throw e; }
+  try { await tarefa.promise; } catch (e) { return; }
   if (meu !== p.seq || area._pdf !== p) return;
-  p.w = c.width; p.tarefa = null;
-  area._im = c;
-  const wrap = area.firstChild;
-  if (wrap) { wrap.innerHTML = ''; wrap.appendChild(c); }
-  layoutV(area);
+  p.tarefa = null; p.chave = chave;
+  c.className = 'pdf-tile';
+  c.style.cssText = `left:${tx / p.Wc * 100}%;top:${ty / p.Hc * 100}%;width:${tw / p.Wc * 100}%;height:${th / p.Hc * 100}%;`;
+  if (p.tile) p.tile.remove();
+  p.tile = c; p.wrap.appendChild(c);
 }
 let _pdfT = null;
 function agendarRenderPdf(area) {
-  if (area._tipo !== 'pdf') return;
+  if (!area || area._tipo !== 'pdf') return;
   clearTimeout(_pdfT);
-  _pdfT = setTimeout(() => { renderPdf(area, false).catch(() => {}); }, 280);
+  _pdfT = setTimeout(() => { renderTile(area).catch(() => {}); }, 140);
+}
+async function refazerPdf(area) {   // depois de girar
+  const p = area._pdf; if (!p) return;
+  if (p.tile) { p.tile.remove(); p.tile = null; } p.chave = '';
+  layoutV(area);
+  await renderBase(area).catch(() => {});
+  await renderTile(area).catch(() => {});
 }
 
 // Posiciona o arquivo conforme o zoom e a rotação (0, 90, 180, 270 graus)
@@ -166,9 +193,17 @@ function layoutV(area) {
   const wrap = area.firstChild, rot = area._rot || 0;
   if (!wrap || !wrap.classList || !wrap.classList.contains('rot-wrap')) return;
   const W = area.clientWidth, H = area.clientHeight;
-  if (area._tipo === 'img' || area._tipo === 'pdf') {
+  if (area._tipo === 'pdf') {
+    const p = area._pdf; if (!p) return;
+    const W = area.clientWidth, z = area._zoom || 1;
+    p.vp0 = p.page.getViewport({ scale: 1, rotation: rotPdf(area) });
+    p.Wc = W * z; p.Hc = p.Wc * p.vp0.height / p.vp0.width;
+    wrap.style.cssText = `position:relative;width:${p.Wc}px;height:${p.Hc}px;margin:0 auto;background:#fff;`;
+    return;
+  }
+  if (area._tipo === 'img') {
     const im = area._im, z = area._zoom || 1;
-    const r = area._tipo === 'pdf' ? (area._ratio || 1) : ((im.naturalHeight / im.naturalWidth) || 1);
+    const r = (im.naturalHeight / im.naturalWidth) || 1;
     if (rot === 0 || rot === 2) {
       wrap.style.cssText = '';
       im.style.cssText = `display:block;margin:0 auto;max-width:none;width:${z * 100}%;` + (rot === 2 ? 'transform:rotate(180deg);' : '');
@@ -222,9 +257,10 @@ window.girarV = id => {
   if (a._tipo === 'pdf-ext') { toast('Neste aparelho o PDF não pode ser girado aqui. Use ↗ para abrir.'); return; }
   a._rot = ((a._rot || 0) + 1) % 4;
   try { localStorage.setItem('rot_' + a._arq.f, String(a._rot)); } catch (e) {}
-  layoutV(a); agendarRenderPdf(a);
+  if (a._tipo === 'pdf') { refazerPdf(a); return; }
+  layoutV(a);
 };
-window.addEventListener('resize', () => ['visorPrc', 'visorQuadra'].forEach(id => { const a = $(id); if (a && a._tipo && a._rot % 2) { layoutV(a); agendarRenderPdf(a); } }));
+window.addEventListener('resize', () => ['visorPrc', 'visorQuadra'].forEach(id => { const a = $(id); if (!a || !a._tipo) return; if (a._tipo === 'pdf') { layoutV(a); agendarRenderPdf(a); } else if (a._rot % 2) layoutV(a); }));
 window.abrirExterno = id => { const a = $(id); if (a && a.dataset.url) window.open(a.dataset.url, '_blank'); };
 
 // ─────────────── TELA DO MAPA ───────────────
@@ -392,7 +428,7 @@ window.fecharQuadra = () => { $('quadraTela').classList.remove('aberta'); inscMo
 
 // ─────────────── BLOCO DE NOTAS: INSCRIÇÃO IMOBILIÁRIA ───────────────
 const SITE_PREFEITURA = 'https://itaquaquecetuba.siltecnologia.com.br/';
-let inscEl = null, inscArrasto = null;
+let inscEl = null, inscArrasto = null, inscRot = 0;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
 function inscCriar() {
@@ -400,6 +436,7 @@ function inscCriar() {
   const el = document.createElement('div');
   el.className = 'insc';
   el.innerHTML = `<div class="insc-topo" id="inscTopo"><span>📝 Inscrição imobiliária</span>
+      <button id="inscGirar" title="Girar o bloco" aria-label="Girar o bloco">⟳</button>
       <button id="inscMin" title="Minimizar" aria-label="Minimizar">–</button></div>
     <div class="insc-corpo">
       <input id="inscTxt" placeholder="ex: 44453-10-60-0060" autocomplete="off" autocapitalize="off" spellcheck="false">
@@ -414,6 +451,8 @@ function inscCriar() {
   el.querySelector('#inscCopiar').onclick = inscCopiar;
   el.querySelector('#inscLimpar').onclick = () => { txt.value = ''; lsSet('insc_txt', ''); txt.focus(); };
   el.querySelector('#inscMin').onclick = () => inscMinimizar(!el.classList.contains('min'));
+  inscRot = (+lsGet('insc_rot', '0') || 0) % 4;
+  el.querySelector('#inscGirar').onclick = () => { inscRot = (inscRot + 1) % 4; lsSet('insc_rot', String(inscRot)); inscPosicionar(el.offsetLeft, el.offsetTop); };
   inscMinimizar(lsGet('insc_min', '0') === '1', true);
   // posição (arrastar pelo cabeçalho)
   let pos = null; try { pos = JSON.parse(lsGet('insc_pos', 'null')); } catch (e) {}
@@ -431,9 +470,14 @@ function inscCriar() {
 }
 function inscPosicionar(x, y) {
   const el = inscEl; if (!el) return;
-  const mx = Math.max(0, window.innerWidth - el.offsetWidth), my = Math.max(0, window.innerHeight - el.offsetHeight);
+  const w = el.offsetWidth, h = el.offsetHeight, impar = inscRot % 2 === 1;
+  const bw = impar ? h : w, bh = impar ? w : h;       // tamanho que ocupa na tela, já girado
+  const mx = Math.max(0, window.innerWidth - bw), my = Math.max(0, window.innerHeight - bh);
   el.style.left = Math.min(Math.max(0, x), mx) + 'px';
   el.style.top = Math.min(Math.max(0, y), my) + 'px';
+  el.style.transformOrigin = '0 0';
+  el.style.transform = inscRot === 0 ? '' : inscRot === 1 ? `translate(${h}px,0) rotate(90deg)`
+    : inscRot === 2 ? `translate(${w}px,${h}px) rotate(180deg)` : `translate(0,${w}px) rotate(270deg)`;
 }
 function inscMinimizar(min, semSalvar) {
   inscEl.classList.toggle('min', min);
