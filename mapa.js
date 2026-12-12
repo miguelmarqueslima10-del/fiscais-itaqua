@@ -180,6 +180,38 @@ function layoutV(area) {
     }
   }
 }
+// ─────────────── GESTOS: pinça (2 dedos) e toque duplo para ampliar ───────────────
+(function () {
+  let g = null, ultimo = 0, ultimoXY = null;
+  const dist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+  const areaDe = e => e.target && e.target.closest && e.target.closest('.m-visor-area');
+  const zoomavel = a => a && (a._tipo === 'img' || a._tipo === 'pdf');
+  function aplicar(a, z, cx, cy) {
+    const r = a.getBoundingClientRect(), px = cx - r.left, py = cy - r.top;
+    const fx = (a.scrollLeft + px) / Math.max(1, a.scrollWidth), fy = (a.scrollTop + py) / Math.max(1, a.scrollHeight);
+    a._zoom = Math.min(10, Math.max(1, z));
+    layoutV(a);
+    a.scrollLeft = fx * a.scrollWidth - px; a.scrollTop = fy * a.scrollHeight - py;
+  }
+  document.addEventListener('touchstart', e => {
+    const a = areaDe(e); if (!zoomavel(a)) return;
+    if (e.touches.length === 2) { g = { a, d: dist(e.touches), z: a._zoom || 1 }; ultimo = 0; return; }
+    if (e.touches.length === 1) {
+      const t = e.touches[0], agora = Date.now();
+      if (agora - ultimo < 320 && ultimoXY && Math.hypot(t.clientX - ultimoXY[0], t.clientY - ultimoXY[1]) < 40) {
+        e.preventDefault(); ultimo = 0;
+        aplicar(a, (a._zoom || 1) > 1.5 ? 1 : 3, t.clientX, t.clientY); agendarRenderPdf(a);
+      } else { ultimo = agora; ultimoXY = [t.clientX, t.clientY]; }
+    }
+  }, { passive: false });
+  document.addEventListener('touchmove', e => {
+    if (!g || e.touches.length !== 2) return;
+    e.preventDefault();
+    aplicar(g.a, g.z * dist(e.touches) / g.d, (e.touches[0].clientX + e.touches[1].clientX) / 2, (e.touches[0].clientY + e.touches[1].clientY) / 2);
+  }, { passive: false });
+  const fim = e => { if (g && e.touches.length < 2) { const a = g.a; g = null; agendarRenderPdf(a); } };
+  document.addEventListener('touchend', fim); document.addEventListener('touchcancel', fim);
+})();
 window.zoomV = (id, f) => {
   const a = $(id); if (!a || (a._tipo !== 'img' && a._tipo !== 'pdf')) return;
   a._zoom = Math.min(10, Math.max(1, (a._zoom || 1) * f));

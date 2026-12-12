@@ -38,7 +38,7 @@
 
 /* Tela de uma PRC */
 .m-visor{background:#222;border-radius:12px;overflow:hidden;position:relative}
-.m-visor-area{height:44vh;overflow:auto;-webkit-overflow-scrolling:touch;touch-action:pan-x pan-y pinch-zoom;text-align:center}
+.m-visor-area{height:44vh;overflow:auto;-webkit-overflow-scrolling:touch;touch-action:pan-x pan-y;text-align:center}
 .m-visor-area img{display:block;margin:0 auto;transition:width .15s;max-width:none}
 .m-visor-area iframe{width:100%;height:100%;border:0;background:#fff}
 .m-visor-barra{position:absolute;right:8px;bottom:8px;display:flex;gap:6px}
