@@ -6,11 +6,11 @@
   <meta name="theme-color" content="#0D3B66"/>
   <meta name="apple-mobile-web-app-capable" content="yes"/>
   <meta name="apple-mobile-web-app-status-bar-style" content="default"/>
-  <meta name="apple-mobile-web-app-title" content="Fiscais Itaqua"/>
+  <meta name="apple-mobile-web-app-title" content="Agentes Fiscais"/>
   <meta name="description" content="Sistema de Consulta de Fiscais - Itaquaquecetuba SP"/>
   <link rel="manifest" href="manifest.json"/>
   <link rel="apple-touch-icon" href="icon-192.png"/>
-  <title>Fiscais Itaquaquecetuba</title>
+  <title>Agentes Fiscais de Obras e Posturas</title>
 
   <!-- Firebase -->
   <script type="module">
@@ -70,8 +70,9 @@
       position: sticky; top: 0; z-index: 100;
       box-shadow: var(--shadow);
     }
-    .header-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
-    .header-title { font-family: 'Nunito', sans-serif; font-size: 17px; font-weight: 800; color: var(--blue-dark); }
+    .header-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+    .header-top > div:first-child { min-width: 0; }
+    .header-title { font-family: 'Nunito', sans-serif; font-size: 16px; font-weight: 800; color: var(--blue-dark); line-height: 1.2; }
     .header-subtitle { font-size: 11px; color: var(--gray); margin-top: 1px; }
     .header-actions { display: flex; gap: 4px; }
     .icon-btn {
@@ -99,13 +100,14 @@
     /* Search */
     .search-wrap { position: relative; }
     .search-input {
-      width: 100%; padding: 10px 40px 10px 36px;
+      width: 100%; padding: 10px 40px 10px 42px;
       border: 1.5px solid var(--border); border-radius: 10px;
       font-size: 14px; font-family: 'DM Sans', sans-serif;
       background: var(--white); outline: none; transition: border 0.2s;
     }
+    input.search-input[type=text] { padding: 10px 40px 10px 44px; }
     .search-input:focus { border-color: var(--blue); }
-    .search-icon { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--hint); }
+    .search-icon { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--hint); font-size: 15px; line-height: 1; pointer-events: none; }
     .clear-btn {
       position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
       border: none; background: none; cursor: pointer; color: var(--hint);
@@ -214,14 +216,6 @@
 
     .erro-msg { color: var(--red); font-size: 13px; margin-top: 8px; }
 
-    /* Pix */
-    .pix-box {
-      background: #F0FFF4; border: 1.5px solid #81C784;
-      border-radius: 12px; padding: 20px; text-align: center; margin: 16px 0;
-    }
-    .pix-label { font-size: 12px; color: var(--gray); margin-top: 8px; }
-    .pix-key { font-size: 26px; font-weight: 800; color: #00897B; letter-spacing: 2px; font-family: 'Nunito', sans-serif; }
-
     /* Historico */
     .hist-item {
       display: flex; align-items: center; gap: 10px;
@@ -273,7 +267,7 @@
 <div class="header">
   <div class="header-top">
     <div>
-      <div class="header-title">📋 Fiscais Itaquaquecetuba</div>
+      <div class="header-title">📋 Agentes Fiscais de Obras e Posturas</div>
       <div class="header-subtitle" id="subtitleStats">Carregando...</div>
     </div>
     <div class="header-actions">
@@ -282,9 +276,6 @@
       </button>
       <button class="icon-btn" onclick="exportarCSV()" title="Exportar CSV">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-      </button>
-      <button class="icon-btn red" onclick="abrirDoacao()" title="Doação">
-        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
       </button>
       <button class="icon-btn" onclick="abrirSenha()" title="Gerenciar">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
@@ -364,14 +355,22 @@ let areas    = [];
 let termo    = '';
 let filtro   = 'Todos';
 let historico = JSON.parse(localStorage.getItem('historico') || '[]');
-const SENHA_HASH = '240be518fabd2724ddb6f04eeb1da5967448d7e831c08c8fa822809f74c720a9';
+const SENHA_HASH = '240be518fabd2724ddb6f04eeb1da5967448d7e831c08c8fa822809f74c720a9'; // senha original
+let senhaCustom = null;
+try { senhaCustom = localStorage.getItem('senha_hash') || null; } catch (e) {}
+const hashAtual = () => senhaCustom || SENHA_HASH;
 
 // ═══════════════════════════════════════
 //  FIREBASE LISTENER
 // ═══════════════════════════════════════
 window.addEventListener('firebase-ready', () => {
   const db = window._db;
-  const { collection, onSnapshot, orderBy, query } = window._fbModules;
+  const { collection, onSnapshot, orderBy, query, doc } = window._fbModules;
+  // Senha alterada pelo administrador (vale em todos os aparelhos)
+  onSnapshot(doc(db, 'config', 'senha'), d => {
+    senhaCustom = (d.exists() && d.data().hash) ? d.data().hash : null;
+    try { senhaCustom ? localStorage.setItem('senha_hash', senhaCustom) : localStorage.removeItem('senha_hash'); } catch (e) {}
+  }, () => {});
   const q = query(collection(db, 'areas'), orderBy('ordem'));
   onSnapshot(q, snap => {
     if (snap.empty) {
@@ -535,32 +534,6 @@ function exportarCSV() {
 }
 
 // ═══════════════════════════════════════
-//  DOAÇÃO
-// ═══════════════════════════════════════
-function abrirDoacao() {
-  abrirModal('❤️ Fazer uma Doação', `
-    <p style="color:#555;font-size:14px;text-align:center;margin-bottom:16px">
-      Se este app foi útil, considere fazer uma doação via Pix. Muito obrigado! 🙏
-    </p>
-    <div class="pix-box">
-      <div style="font-size:36px">💚</div>
-      <div class="pix-label">Chave Pix (Celular)</div>
-      <div class="pix-key">11957687075</div>
-    </div>
-    <button class="btn btn-green" style="width:100%" onclick="copiarPix()">📋 Copiar chave Pix</button>
-    <p style="color:var(--hint);font-size:11px;text-align:center;margin-top:8px">
-      Abra seu banco → Pix → Pagar → Cole a chave
-    </p>
-  `);
-}
-function copiarPix() {
-  navigator.clipboard.writeText('11957687075').then(() => {
-    fecharModal();
-    toast('✅ Chave Pix copiada! Abra seu banco e cole no Pix.', true);
-  });
-}
-
-// ═══════════════════════════════════════
 //  SENHA + GERENCIAR
 // ═══════════════════════════════════════
 async function sha256(msg) {
@@ -586,7 +559,7 @@ function abrirSenha() {
 async function confirmarSenha() {
   const val  = document.getElementById('senhaInput').value;
   const hash = await sha256(val);
-  if (hash === SENHA_HASH) {
+  if (hash === hashAtual()) {
     fecharModal();
     abrirGerenciar();
   } else {
@@ -618,7 +591,9 @@ function abrirGerenciar() {
 
   abrirModal('⚙️ Gerenciar Áreas', `
     ${lista}
-    <button class="btn btn-gray" style="width:100%;margin-top:12px" onclick="abrirVincular()">🔗 Vincular bairros às PRCs</button>
+    <button class="btn btn-gray" style="width:100%;margin-top:12px" onclick="abrirOrdem()">↕️ Mudar a ordem das áreas</button>
+    <button class="btn btn-gray" style="width:100%;margin-top:8px" onclick="abrirVincular()">🔗 Vincular bairros às PRCs</button>
+    <button class="btn btn-gray" style="width:100%;margin-top:8px" onclick="abrirAlterarSenha()">🔑 Alterar senha</button>
     <button class="btn btn-blue" style="width:100%;margin-top:8px" onclick="adicionarArea()">➕ Nova Área</button>
   `);
 }
@@ -650,9 +625,17 @@ async function salvarNovaArea() {
 
   const db = window._db;
   const { doc, setDoc, collection } = window._fbModules;
-  await setDoc(doc(collection(db,'areas'), id), {id, fiscais, bairros, ordem: areas.length});
+  // insere já na ordem numérica (1, 1.1, 2, 3.1 ...) e renumera as demais
+  const lista = areas.map(a => ({ id: a.id })).concat([{ id }]).sort((x, y) => cmpArea(x.id, y.id));
+  const { writeBatch } = window._fbModules;
+  const batch = writeBatch(db);
+  lista.forEach((a, i) => {
+    if (a.id === id) batch.set(doc(collection(db,'areas'), id), {id, fiscais, bairros, ordem: i});
+    else if ((areas.find(x => x.id === a.id) || {}).ordem !== i) batch.update(doc(collection(db,'areas'), a.id), { ordem: i });
+  });
+  await batch.commit();
   fecharModal();
-  toast('✅ Área adicionada em todos os dispositivos!', true);
+  toast('✅ Área adicionada na ordem certa, em todos os dispositivos!', true);
 }
 
 function editarArea(id) {
@@ -695,6 +678,118 @@ async function excluirArea(id) {
 }
 
 // ═══════════════════════════════════════
+//  ORDEM DAS ÁREAS
+// ═══════════════════════════════════════
+function chaveArea(id) {
+  const m = String(id).trim().match(/^\d+(\.\d+)*$/);
+  return m ? String(id).trim().split('.').map(Number) : null;
+}
+function cmpArea(a, b) {
+  const x = chaveArea(a), y = chaveArea(b);
+  if (x && !y) return -1;
+  if (!x && y) return 1;
+  if (!x && !y) return String(a).localeCompare(String(b), 'pt-BR', { numeric: true });
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const d = (x[i] ?? -1) - (y[i] ?? -1);
+    if (d) return d;
+  }
+  return 0;
+}
+let ordemTmp = [];
+function abrirOrdem() {
+  ordemTmp = areas.map(a => a.id);
+  desenharOrdem();
+}
+function desenharOrdem() {
+  const por = Object.fromEntries(areas.map(a => [a.id, a]));
+  const lista = ordemTmp.map((id, i) => {
+    const a = por[id], c = PALETA[i % PALETA.length];
+    return `<div class="area-line">
+      <span class="area-badge" style="background:${c.badge};color:${c.fg};white-space:nowrap">Área ${id}</span>
+      <div class="area-line-info"><div class="area-line-name">${a ? a.fiscais.join(', ') : ''}</div></div>
+      <div class="area-line-btns">
+        <button class="small-btn edit-btn" ${i===0?'disabled style="opacity:.3"':''} onclick="moverArea(${i},-1)">▲</button>
+        <button class="small-btn edit-btn" ${i===ordemTmp.length-1?'disabled style="opacity:.3"':''} onclick="moverArea(${i},1)">▼</button>
+      </div>
+    </div>`;
+  }).join('');
+  abrirModal('↕️ Ordem das áreas', `
+    <p style="color:#555;font-size:13px;margin-bottom:10px">Use ▲ e ▼ para mudar a posição. A ordem vale para todos os aparelhos.</p>
+    ${lista}
+    <button class="btn btn-gray" style="width:100%;margin-top:8px" onclick="ordemNumerica()">🔢 Ordenar pelo número (1, 1.1, 2, 3...)</button>
+    <div id="ordErro" class="erro-msg"></div>
+    <div class="btn-row">
+      <button class="btn btn-gray" onclick="abrirGerenciar()">Cancelar</button>
+      <button class="btn btn-blue" onclick="salvarOrdem()">Salvar ordem</button>
+    </div>`);
+}
+function moverArea(i, d) {
+  const j = i + d;
+  if (j < 0 || j >= ordemTmp.length) return;
+  [ordemTmp[i], ordemTmp[j]] = [ordemTmp[j], ordemTmp[i]];
+  const sc = document.querySelector('.modal')?.scrollTop || 0;
+  desenharOrdem();
+  const m = document.querySelector('.modal'); if (m) m.scrollTop = sc;
+}
+function ordemNumerica() {
+  ordemTmp.sort(cmpArea);
+  desenharOrdem();
+}
+async function salvarOrdem() {
+  try {
+    const { doc, collection, writeBatch } = window._fbModules;
+    const batch = writeBatch(window._db);
+    let n = 0;
+    ordemTmp.forEach((id, i) => {
+      const a = areas.find(x => x.id === id);
+      if (!a || a.ordem !== i) { batch.update(doc(collection(window._db, 'areas'), id), { ordem: i }); n++; }
+    });
+    if (n) await batch.commit();
+    abrirGerenciar();
+    toast(n ? '✅ Nova ordem salva em todos os dispositivos!' : 'A ordem não mudou.', !!n);
+  } catch (e) { document.getElementById('ordErro').textContent = 'Não foi possível salvar. Verifique a internet.'; }
+}
+
+// ═══════════════════════════════════════
+//  ALTERAR SENHA
+// ═══════════════════════════════════════
+function abrirAlterarSenha() {
+  abrirModal('🔑 Alterar senha', `
+    <label>Senha atual</label>
+    <input type="password" id="spAtual" autocomplete="current-password"/>
+    <label>Nova senha</label>
+    <input type="password" id="spNova" autocomplete="new-password"/>
+    <label>Confirmar nova senha</label>
+    <input type="password" id="spConf" autocomplete="new-password" onkeydown="if(event.key==='Enter')salvarSenha()"/>
+    <div id="spErro" class="erro-msg"></div>
+    <div class="btn-row">
+      <button class="btn btn-gray" onclick="abrirGerenciar()">Cancelar</button>
+      <button class="btn btn-blue" onclick="salvarSenha()">Salvar senha</button>
+    </div>`);
+  setTimeout(() => document.getElementById('spAtual')?.focus(), 100);
+}
+async function salvarSenha() {
+  const err = t => { document.getElementById('spErro').textContent = t; };
+  const at = document.getElementById('spAtual').value;
+  const nv = document.getElementById('spNova').value;
+  const cf = document.getElementById('spConf').value;
+  if (!at || !nv || !cf) return err('Preencha os três campos.');
+  if (await sha256(at) !== hashAtual()) return err('A senha atual está incorreta.');
+  if (nv.length < 4) return err('A nova senha precisa ter pelo menos 4 caracteres.');
+  if (nv !== cf) return err('A confirmação não é igual à nova senha.');
+  if (nv === at) return err('A nova senha precisa ser diferente da atual.');
+  try {
+    const h = await sha256(nv);
+    const { doc, setDoc } = window._fbModules;
+    await setDoc(doc(window._db, 'config', 'senha'), { hash: h });
+    senhaCustom = h;
+    try { localStorage.setItem('senha_hash', h); } catch (e) {}
+    fecharModal();
+    toast('✅ Senha alterada! Vale para todos os aparelhos.', true);
+  } catch (e) { err('Não foi possível salvar. Verifique a internet.'); }
+}
+
+// ═══════════════════════════════════════
 //  MODAL HELPERS
 // ═══════════════════════════════════════
 function abrirModal(titulo, conteudo) {
@@ -733,7 +828,7 @@ function toast(msg, green=false) {
   <div class="q-abas" id="quadraAbas" style="display:none"></div>
   <div class="m-visor">
     <div class="m-visor-area" id="visorQuadra"></div>
-    <div class="m-visor-barra"><button onclick="zoomV('visorQuadra',1.4)">＋</button><button onclick="zoomV('visorQuadra',1/1.4)">－</button><button onclick="abrirExterno('visorQuadra')">↗</button></div>
+    <div class="m-visor-barra"><button onclick="zoomV('visorQuadra',1.4)">＋</button><button onclick="zoomV('visorQuadra',1/1.4)">－</button><button onclick="girarV('visorQuadra')" title="Girar o arquivo">⟳</button><button onclick="abrirExterno('visorQuadra')">↗</button></div>
   </div>
 </div>
 

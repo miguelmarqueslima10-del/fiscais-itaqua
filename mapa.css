@@ -86,3 +86,24 @@
 
 .m-real{display:grid;grid-template-columns:repeat(5,1fr);gap:5px}.m-real .m-prc{font-size:12px;padding:8px 2px}.m-real .m-prc small{font-size:9px}
 .m-q{font-size:13px;padding:8px 2px}.m-q small{font-size:8px}
+
+/* ───────── Girar arquivo ───────── */
+.rot-wrap{width:100%}
+#quadraTela .m-visor-area .rot-wrap,.m-visor-area iframe{background:#fff}
+.m-visor-area .rot-wrap img{transition:none}
+
+/* ───────── Bloco de notas: inscrição imobiliária ───────── */
+.insc{position:fixed;z-index:180;width:min(270px,calc(100vw - 20px));background:#fff;border-radius:12px;border:1.5px solid #185FA5;
+  box-shadow:0 6px 22px rgba(0,0,0,.45);display:none;left:10px;top:130px}
+.insc.on{display:block}
+.insc-topo{display:flex;align-items:center;gap:6px;padding:6px 7px 6px 11px;background:#0D3B66;color:#fff;border-radius:10px 10px 0 0;
+  cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;font:800 12px 'Nunito',sans-serif}
+.insc-topo span{flex:1;white-space:nowrap}
+.insc-topo button{border:none;background:rgba(255,255,255,.22);color:#fff;width:28px;height:28px;border-radius:50%;font:800 17px/1 'Nunito',sans-serif;cursor:pointer;flex:none}
+.insc-corpo{padding:8px}
+.insc-corpo input{width:100%;padding:9px 10px;border:1.5px solid var(--border);border-radius:8px;font:700 15px 'Nunito',sans-serif;outline:none;color:#222;background:#fff}
+.insc-corpo input:focus{border-color:var(--blue)}
+.insc-btns{display:flex;gap:6px;margin-top:6px}
+.insc-btns button{border:none;border-radius:8px;padding:9px 10px;background:#EEF1F5;font:700 13px 'DM Sans',sans-serif;cursor:pointer;color:#333}
+.insc-btns button.cop{flex:1;background:var(--blue);color:#fff}
+.insc.min{width:auto}.insc.min .insc-corpo{display:none}.insc.min .insc-topo{border-radius:10px}

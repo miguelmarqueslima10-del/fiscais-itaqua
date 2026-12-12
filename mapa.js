@@ -71,21 +71,67 @@ async function urlArq(path) {
 }
 async function mostrarNoVisor(area, arq) {
   area.innerHTML = '<div class="m-vazio">Carregando…</div>';
-  area._zoom = 1;
+  area._zoom = 1; area._tipo = ''; area._arq = arq;
+  area._rot = 0;
+  try { area._rot = (+localStorage.getItem('rot_' + arq.f) || 0) % 4; } catch (e) {}
   const u = arq.loc ? arq.f : await urlArq(arq.f);
   area.dataset.url = u;
-  if (/\.pdf$/i.test(arq.f)) { area.innerHTML = `<iframe src="${u}"></iframe>`; return; }
+  if (/\.pdf$/i.test(arq.f)) {
+    area._tipo = 'pdf';
+    area.innerHTML = `<div class="rot-wrap"><iframe src="${u}"></iframe></div>`;
+    layoutV(area); return;
+  }
   const im = new Image();
-  im.alt = ''; im.style.width = '100%';
-  im.onload = () => { area.innerHTML = ''; area.appendChild(im); };
+  im.alt = '';
+  im.onload = () => {
+    area._tipo = 'img'; area._im = im;
+    area.innerHTML = '<div class="rot-wrap"></div>';
+    area.firstChild.appendChild(im);
+    layoutV(area);
+  };
   im.onerror = () => { area.innerHTML = '<div class="m-vazio" style="color:#ddd">⚠️ Não foi possível abrir este arquivo.<br>Conecte à internet ou use “⬇️ Arquivos” para baixar.</div>'; };
   im.src = u;
 }
+// Posiciona o arquivo conforme o zoom e a rotação (0, 90, 180, 270 graus)
+function layoutV(area) {
+  const wrap = area.firstChild, rot = area._rot || 0;
+  if (!wrap || !wrap.classList || !wrap.classList.contains('rot-wrap')) return;
+  const W = area.clientWidth, H = area.clientHeight;
+  if (area._tipo === 'img') {
+    const im = area._im, z = area._zoom || 1;
+    const r = (im.naturalHeight / im.naturalWidth) || 1;
+    if (rot === 0 || rot === 2) {
+      wrap.style.cssText = '';
+      im.style.cssText = `display:block;margin:0 auto;max-width:none;width:${z * 100}%;` + (rot === 2 ? 'transform:rotate(180deg);' : '');
+    } else {
+      const W0 = W * z, w = W0 / r;
+      wrap.style.cssText = `position:relative;width:${W0}px;height:${w}px;margin:0 auto;`;
+      im.style.cssText = `position:absolute;left:0;top:0;max-width:none;transition:none;width:${w}px;height:${W0}px;transform-origin:0 0;transform:` +
+        (rot === 1 ? `translate(${W0}px,0) rotate(90deg)` : `translate(0,${w}px) rotate(-90deg)`) + ';';
+    }
+  } else if (area._tipo === 'pdf') {
+    const f = wrap.firstChild;
+    if (rot === 0) { wrap.style.cssText = 'width:100%;height:100%;'; f.style.cssText = ''; }
+    else if (rot === 2) { wrap.style.cssText = 'width:100%;height:100%;'; f.style.cssText = 'transform:rotate(180deg);'; }
+    else {
+      wrap.style.cssText = `position:relative;width:${W}px;height:${H}px;overflow:hidden;`;
+      f.style.cssText = `position:absolute;left:0;top:0;width:${H}px;height:${W}px;transform-origin:0 0;transform:` +
+        (rot === 1 ? `translate(${W}px,0) rotate(90deg)` : `translate(0,${H}px) rotate(-90deg)`) + ';';
+    }
+  }
+}
 window.zoomV = (id, f) => {
-  const a = $(id); const im = a && a.querySelector('img'); if (!im) return;
+  const a = $(id); if (!a || a._tipo !== 'img') return;
   a._zoom = Math.min(10, Math.max(1, (a._zoom || 1) * f));
-  im.style.width = (a._zoom * 100) + '%';
+  layoutV(a);
 };
+window.girarV = id => {
+  const a = $(id); if (!a || !a._tipo) { toast('Abra um arquivo primeiro.'); return; }
+  a._rot = ((a._rot || 0) + 1) % 4;
+  try { localStorage.setItem('rot_' + a._arq.f, String(a._rot)); } catch (e) {}
+  layoutV(a);
+};
+window.addEventListener('resize', () => ['visorPrc', 'visorQuadra'].forEach(id => { const a = $(id); if (a && a._tipo && a._rot % 2) layoutV(a); }));
 window.abrirExterno = id => { const a = $(id); if (a && a.dataset.url) window.open(a.dataset.url, '_blank'); };
 
 // ─────────────── TELA DO MAPA ───────────────
@@ -192,7 +238,7 @@ function corpoPrc(c) {
   }
   let h = info
     ? `<div class="m-visor"><div class="m-visor-area" id="visorPrc"></div>
-        <div class="m-visor-barra"><button onclick="zoomV('visorPrc',1.4)">＋</button><button onclick="zoomV('visorPrc',1/1.4)">－</button><button onclick="abrirExterno('visorPrc')">↗</button></div></div>`
+        <div class="m-visor-barra"><button onclick="zoomV('visorPrc',1.4)">＋</button><button onclick="zoomV('visorPrc',1/1.4)">－</button><button onclick="girarV('visorPrc')" title="Girar o arquivo">⟳</button><button onclick="abrirExterno('visorPrc')">↗</button></div></div>`
     : `<div class="m-visor"><div class="m-vazio" style="color:#ddd">O arquivo do mapa da PRC ${p} ainda não foi enviado.</div></div>`;
   h += `<div class="m-sec">📍 Quadrantes — toque para ver as quadras</div><div class="m-quads">`;
   QUAD_GRADE.forEach(k => {
@@ -223,6 +269,7 @@ window.escolherQuadrante = function (k) {
 window.abrirQuadra = function (id) {
   const q = BYID.get(id); if (!q) return;
   $('quadraTela').classList.add('aberta');
+  inscMostrar(true);
   $('quadraTitulo').textContent = 'Quadra ' + id;
   const abas = $('quadraAbas'), area = $('visorQuadra');
   if (!q.arqs.length) {
@@ -243,11 +290,85 @@ window.abrirQuadra = function (id) {
 };
 window.abrirZoneamento = function () {
   $('quadraTela').classList.add('aberta');
+  inscMostrar(false);
   $('quadraTitulo').textContent = 'Mapa de Zoneamento';
   $('quadraAbas').style.display = 'none';
   mostrarNoVisor($('visorQuadra'), { f: 'zoneamento.webp', loc: true });
 };
-window.fecharQuadra = () => $('quadraTela').classList.remove('aberta');
+window.fecharQuadra = () => { $('quadraTela').classList.remove('aberta'); inscMostrar(false); };
+
+// ─────────────── BLOCO DE NOTAS: INSCRIÇÃO IMOBILIÁRIA ───────────────
+const SITE_PREFEITURA = 'https://itaquaquecetuba.siltecnologia.com.br/';
+let inscEl = null, inscArrasto = null;
+const lsGet = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+function inscCriar() {
+  if (inscEl) return inscEl;
+  const el = document.createElement('div');
+  el.className = 'insc';
+  el.innerHTML = `<div class="insc-topo" id="inscTopo"><span>📝 Inscrição imobiliária</span>
+      <button id="inscMin" title="Minimizar" aria-label="Minimizar">–</button></div>
+    <div class="insc-corpo">
+      <input id="inscTxt" placeholder="ex: 44453-10-60-0060" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <div class="insc-btns"><button id="inscCopiar" class="cop">📋 Copiar</button><button id="inscLimpar" title="Apagar" aria-label="Apagar">🗑️</button></div>
+    </div>`;
+  document.body.appendChild(el);
+  inscEl = el;
+  const txt = el.querySelector('#inscTxt'), topo = el.querySelector('#inscTopo');
+  txt.value = lsGet('insc_txt', '');
+  txt.addEventListener('input', () => lsSet('insc_txt', txt.value));
+  txt.addEventListener('keydown', e => { if (e.key === 'Enter') inscCopiar(); });
+  el.querySelector('#inscCopiar').onclick = inscCopiar;
+  el.querySelector('#inscLimpar').onclick = () => { txt.value = ''; lsSet('insc_txt', ''); txt.focus(); };
+  el.querySelector('#inscMin').onclick = () => inscMinimizar(!el.classList.contains('min'));
+  inscMinimizar(lsGet('insc_min', '0') === '1', true);
+  // posição (arrastar pelo cabeçalho)
+  let pos = null; try { pos = JSON.parse(lsGet('insc_pos', 'null')); } catch (e) {}
+  inscPosicionar(pos ? pos.x : 10, pos ? pos.y : 130);
+  topo.addEventListener('pointerdown', e => {
+    if (e.target.closest('button')) return;
+    inscArrasto = { dx: e.clientX - el.offsetLeft, dy: e.clientY - el.offsetTop };
+    try { topo.setPointerCapture(e.pointerId); } catch (_) {}
+  });
+  topo.addEventListener('pointermove', e => { if (inscArrasto) inscPosicionar(e.clientX - inscArrasto.dx, e.clientY - inscArrasto.dy); });
+  const fim = () => { if (!inscArrasto) return; inscArrasto = null; lsSet('insc_pos', JSON.stringify({ x: el.offsetLeft, y: el.offsetTop })); };
+  topo.addEventListener('pointerup', fim); topo.addEventListener('pointercancel', fim);
+  window.addEventListener('resize', () => inscPosicionar(el.offsetLeft, el.offsetTop));
+  return el;
+}
+function inscPosicionar(x, y) {
+  const el = inscEl; if (!el) return;
+  const mx = Math.max(0, window.innerWidth - el.offsetWidth), my = Math.max(0, window.innerHeight - el.offsetHeight);
+  el.style.left = Math.min(Math.max(0, x), mx) + 'px';
+  el.style.top = Math.min(Math.max(0, y), my) + 'px';
+}
+function inscMinimizar(min, semSalvar) {
+  inscEl.classList.toggle('min', min);
+  const b = inscEl.querySelector('#inscMin'); b.textContent = min ? '+' : '–'; b.title = min ? 'Abrir' : 'Minimizar';
+  if (!semSalvar) lsSet('insc_min', min ? '1' : '0');
+  inscPosicionar(inscEl.offsetLeft, inscEl.offsetTop);
+}
+function inscMostrar(on) {
+  if (on) { inscCriar().classList.add('on'); inscPosicionar(inscEl.offsetLeft, inscEl.offsetTop); }
+  else if (inscEl) inscEl.classList.remove('on');
+}
+async function inscCopiar() {
+  const txt = inscEl.querySelector('#inscTxt'), v = txt.value.trim();
+  if (!v) { toast('Digite o número da inscrição primeiro.'); txt.focus(); return; }
+  let ok = false;
+  try { await navigator.clipboard.writeText(v); ok = true; } catch (e) {}
+  if (!ok) {
+    try { txt.select(); txt.setSelectionRange(0, 999); ok = document.execCommand('copy'); txt.blur(); } catch (e) {}
+  }
+  if (!ok) { toast('Não foi possível copiar. Selecione o texto e copie manualmente.'); return; }
+  abrirModal('✅ Copiado!', `
+    <p style="font-size:15px;color:#333;margin-bottom:4px">A inscrição <b>${esc(v)}</b> foi copiada.</p>
+    <p style="font-size:14px;color:#555;margin-bottom:14px">Deseja entrar no site da Prefeitura para consultar?</p>
+    <div class="btn-row" style="flex-direction:column">
+      <button class="btn btn-blue" onclick="window.open('${SITE_PREFEITURA}','_blank','noopener');fecharModal()">🌐 Entrar no site</button>
+      <button class="btn btn-gray" onclick="fecharModal()">Não entrar</button>
+    </div>`);
+}
 
 // ─────────────── BAIRRO: Google Maps ou PRC ───────────────
 function prcsDoBairro(b) {

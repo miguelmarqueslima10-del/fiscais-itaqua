@@ -1,6 +1,6 @@
 {
-  "name": "Fiscais Itaquaquecetuba",
-  "short_name": "Fiscais Itaqua",
+  "name": "Agentes Fiscais de Obras e Posturas",
+  "short_name": "Agentes Fiscais",
   "description": "Fiscais, bairros, PRCs e plantas de quadra de Itaquaquecetuba",
   "start_url": "./",
   "scope": "./",
@@ -9,7 +9,15 @@
   "theme_color": "#0D3B66",
   "orientation": "portrait",
   "icons": [
-    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" }
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
   ]
 }
