@@ -107,3 +107,4 @@
 .insc-btns button{border:none;border-radius:8px;padding:9px 10px;background:#EEF1F5;font:700 13px 'DM Sans',sans-serif;cursor:pointer;color:#333}
 .insc-btns button.cop{flex:1;background:var(--blue);color:#fff}
 .insc.min{width:auto}.insc.min .insc-corpo{display:none}.insc.min .insc-topo{border-radius:10px}
+.rot-wrap canvas{display:block;background:#fff}

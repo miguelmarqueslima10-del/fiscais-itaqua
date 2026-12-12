@@ -1,7 +1,7 @@
 // Guarda só o "casco" do app. Os arquivos de PRC/quadra ficam em outro cache (fiscais-arquivos-v1),
 // controlado pela tela "⬇️ Arquivos".
-const CACHE = 'fiscais-app-v4';
-const FILES = ['./', 'index.html', 'mapa.js', 'mapa.css', 'config.js', 'zoneamento.webp', 'manifest.json'];
+const CACHE = 'fiscais-app-v5';
+const FILES = ['./', 'index.html', 'mapa.js', 'mapa.css', 'pdf.min.js', 'pdf.worker.min.js', 'config.js', 'zoneamento.webp', 'manifest.json'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
 });

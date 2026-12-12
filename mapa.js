@@ -77,9 +77,14 @@ async function mostrarNoVisor(area, arq) {
   const u = arq.loc ? arq.f : await urlArq(arq.f);
   area.dataset.url = u;
   if (/\.pdf$/i.test(arq.f)) {
-    area._tipo = 'pdf';
-    area.innerHTML = `<div class="rot-wrap"><iframe src="${u}"></iframe></div>`;
-    layoutV(area); return;
+    try {
+      await abrirPdfNoApp(area, u, arq);
+    } catch (e) {
+      // se o leitor interno falhar, usa o leitor do aparelho (sem zoom/girar do app)
+      area._pdf = null; area._tipo = 'pdf-ext';
+      area.innerHTML = `<div class="rot-wrap"><iframe src="${u}"></iframe></div>`;
+    }
+    return;
   }
   const im = new Image();
   im.alt = '';
@@ -92,14 +97,78 @@ async function mostrarNoVisor(area, arq) {
   im.onerror = () => { area.innerHTML = '<div class="m-vazio" style="color:#ddd">⚠️ Não foi possível abrir este arquivo.<br>Conecte à internet ou use “⬇️ Arquivos” para baixar.</div>'; };
   im.src = u;
 }
+// ─────────────── PDF DENTRO DO APP (pdf.js) ───────────────
+// Desenha a planta numa imagem (canvas) dentro do próprio app. Assim o bloco de notas,
+// o zoom e o botão de girar continuam na tela, em vez de abrir o leitor do celular.
+let _pdfjsP = null;
+function carregarPdfJs() {
+  if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+  if (_pdfjsP) return _pdfjsP;
+  _pdfjsP = new Promise((ok, erro) => {
+    const sc = document.createElement('script');
+    sc.src = 'pdf.min.js';
+    sc.onload = () => {
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'pdf.worker.min.js';
+      ok(window.pdfjsLib);
+    };
+    sc.onerror = () => { _pdfjsP = null; erro(new Error('pdf.js')); };
+    document.head.appendChild(sc);
+  });
+  return _pdfjsP;
+}
+async function abrirPdfNoApp(area, u, arq) {
+  const lib = await carregarPdfJs();
+  const doc = await lib.getDocument({ url: u, disableRange: true, disableStream: true }).promise;
+  const page = await doc.getPage(1);
+  const vp = page.getViewport({ scale: 1 });
+  area._tipo = 'pdf';
+  area._pdf = { doc, page, vp, w: 0, tarefa: null, seq: 0 };
+  area._ratio = vp.height / vp.width;
+  area.innerHTML = '<div class="rot-wrap"></div>';
+  await renderPdf(area, true);
+}
+// largura (em pixels) que a página precisa ter para ficar nítida na tela
+function larguraAlvoPdf(area) {
+  const r = area._ratio || 1, z = area._zoom || 1, W = area.clientWidth || 360;
+  const css = (area._rot % 2) ? (W * z) / r : W * z;
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  const teto = Math.sqrt(16e6 / r);               // limite de memória do celular
+  return Math.max(600, Math.min(css * dpr, teto, 6000));
+}
+async function renderPdf(area, primeira) {
+  const p = area._pdf; if (!p) return;
+  const alvo = larguraAlvoPdf(area);
+  if (!primeira && p.w && alvo <= p.w * 1.1 && alvo >= p.w * 0.5) return;   // já está nítido
+  const meu = ++p.seq;
+  if (p.tarefa) { try { p.tarefa.cancel(); } catch (e) {} }
+  const c = document.createElement('canvas');
+  const vp = p.page.getViewport({ scale: alvo / p.vp.width });
+  c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+  const tarefa = p.page.render({ canvasContext: c.getContext('2d'), viewport: vp, background: 'rgb(255,255,255)' });
+  p.tarefa = tarefa;
+  try { await tarefa.promise; } catch (e) { if (meu !== p.seq) return; throw e; }
+  if (meu !== p.seq || area._pdf !== p) return;
+  p.w = c.width; p.tarefa = null;
+  area._im = c;
+  const wrap = area.firstChild;
+  if (wrap) { wrap.innerHTML = ''; wrap.appendChild(c); }
+  layoutV(area);
+}
+let _pdfT = null;
+function agendarRenderPdf(area) {
+  if (area._tipo !== 'pdf') return;
+  clearTimeout(_pdfT);
+  _pdfT = setTimeout(() => { renderPdf(area, false).catch(() => {}); }, 280);
+}
+
 // Posiciona o arquivo conforme o zoom e a rotação (0, 90, 180, 270 graus)
 function layoutV(area) {
   const wrap = area.firstChild, rot = area._rot || 0;
   if (!wrap || !wrap.classList || !wrap.classList.contains('rot-wrap')) return;
   const W = area.clientWidth, H = area.clientHeight;
-  if (area._tipo === 'img') {
+  if (area._tipo === 'img' || area._tipo === 'pdf') {
     const im = area._im, z = area._zoom || 1;
-    const r = (im.naturalHeight / im.naturalWidth) || 1;
+    const r = area._tipo === 'pdf' ? (area._ratio || 1) : ((im.naturalHeight / im.naturalWidth) || 1);
     if (rot === 0 || rot === 2) {
       wrap.style.cssText = '';
       im.style.cssText = `display:block;margin:0 auto;max-width:none;width:${z * 100}%;` + (rot === 2 ? 'transform:rotate(180deg);' : '');
@@ -109,29 +178,21 @@ function layoutV(area) {
       im.style.cssText = `position:absolute;left:0;top:0;max-width:none;transition:none;width:${w}px;height:${W0}px;transform-origin:0 0;transform:` +
         (rot === 1 ? `translate(${W0}px,0) rotate(90deg)` : `translate(0,${w}px) rotate(-90deg)`) + ';';
     }
-  } else if (area._tipo === 'pdf') {
-    const f = wrap.firstChild;
-    if (rot === 0) { wrap.style.cssText = 'width:100%;height:100%;'; f.style.cssText = ''; }
-    else if (rot === 2) { wrap.style.cssText = 'width:100%;height:100%;'; f.style.cssText = 'transform:rotate(180deg);'; }
-    else {
-      wrap.style.cssText = `position:relative;width:${W}px;height:${H}px;overflow:hidden;`;
-      f.style.cssText = `position:absolute;left:0;top:0;width:${H}px;height:${W}px;transform-origin:0 0;transform:` +
-        (rot === 1 ? `translate(${W}px,0) rotate(90deg)` : `translate(0,${H}px) rotate(-90deg)`) + ';';
-    }
   }
 }
 window.zoomV = (id, f) => {
-  const a = $(id); if (!a || a._tipo !== 'img') return;
+  const a = $(id); if (!a || (a._tipo !== 'img' && a._tipo !== 'pdf')) return;
   a._zoom = Math.min(10, Math.max(1, (a._zoom || 1) * f));
-  layoutV(a);
+  layoutV(a); agendarRenderPdf(a);
 };
 window.girarV = id => {
   const a = $(id); if (!a || !a._tipo) { toast('Abra um arquivo primeiro.'); return; }
+  if (a._tipo === 'pdf-ext') { toast('Neste aparelho o PDF não pode ser girado aqui. Use ↗ para abrir.'); return; }
   a._rot = ((a._rot || 0) + 1) % 4;
   try { localStorage.setItem('rot_' + a._arq.f, String(a._rot)); } catch (e) {}
-  layoutV(a);
+  layoutV(a); agendarRenderPdf(a);
 };
-window.addEventListener('resize', () => ['visorPrc', 'visorQuadra'].forEach(id => { const a = $(id); if (a && a._tipo && a._rot % 2) layoutV(a); }));
+window.addEventListener('resize', () => ['visorPrc', 'visorQuadra'].forEach(id => { const a = $(id); if (a && a._tipo && a._rot % 2) { layoutV(a); agendarRenderPdf(a); } }));
 window.abrirExterno = id => { const a = $(id); if (a && a.dataset.url) window.open(a.dataset.url, '_blank'); };
 
 // ─────────────── TELA DO MAPA ───────────────
