@@ -6,11 +6,11 @@
   <meta name="theme-color" content="#0D3B66"/>
   <meta name="apple-mobile-web-app-capable" content="yes"/>
   <meta name="apple-mobile-web-app-status-bar-style" content="default"/>
-  <meta name="apple-mobile-web-app-title" content="Agentes Fiscais"/>
+  <meta name="apple-mobile-web-app-title" content="FiscMap"/>
   <meta name="description" content="Sistema de Consulta de Fiscais - Itaquaquecetuba SP"/>
   <link rel="manifest" href="manifest.json"/>
   <link rel="apple-touch-icon" href="icon-192.png"/>
-  <title>Agentes Fiscais de Obras e Posturas</title>
+  <title>FiscMap</title>
 
   <!-- Firebase -->
   <script type="module">
@@ -267,7 +267,7 @@
 <div class="header">
   <div class="header-top">
     <div>
-      <div class="header-title">📋 Agentes Fiscais de Obras e Posturas</div>
+      <div class="header-title">📋 FiscMap</div>
       <div class="header-subtitle" id="subtitleStats">Carregando...</div>
     </div>
     <div class="header-actions">
@@ -298,7 +298,7 @@
     <div class="stat-chip">📍 <span id="statBairros">-</span> bairros</div>
     <div class="stat-chip">👤 <span id="statFiscais">-</span> fiscais</div>
     <div class="sync-badge" id="syncBadge" style="display:none">☁️ Sincronizado</div>
-    <div class="stat-chip" id="chipUser" onclick="LG.sair()" style="display:none;cursor:pointer">👤 <span id="chipUserNome"></span> · 🚪 Sair</div>
+    <div class="stat-chip" id="chipUser" style="display:none"><span id="chipFoto" class="av" onclick="LG.foto()" title="Foto de perfil"></span><span id="chipUserNome"></span> · <span onclick="LG.sair()" style="cursor:pointer">🚪 Sair</span></div>
   </div>
 
   <div class="search-wrap">
@@ -548,6 +548,7 @@ async function sha256(msg) {
 
 let tentativas = 0;
 function abrirSenha() {
+  if (window.SESSAO && window.SESSAO.tipo === 'senior') { abrirGerenciar(); return; }
   tentativas = 0;
   abrirModal('🔒 Área Restrita', `
     <p style="color:#555;margin-bottom:12px">Digite a senha para continuar:</p>

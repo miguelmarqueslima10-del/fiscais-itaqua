@@ -188,6 +188,7 @@ async function refazerPdf(area) {   // depois de girar
   await renderTile(area).catch(() => {});
 }
 
+const telaLarga = () => window.matchMedia && window.matchMedia('(min-width: 900px)').matches;
 // Posiciona o arquivo conforme o zoom e a rotação (0, 90, 180, 270 graus)
 function layoutV(area) {
   const wrap = area.firstChild, rot = area._rot || 0;
@@ -197,19 +198,23 @@ function layoutV(area) {
     const p = area._pdf; if (!p) return;
     const W = area.clientWidth, z = area._zoom || 1;
     p.vp0 = p.page.getViewport({ scale: 1, rotation: rotPdf(area) });
-    p.Wc = W * z; p.Hc = p.Wc * p.vp0.height / p.vp0.width;
-    wrap.style.cssText = `position:relative;width:${p.Wc}px;height:${p.Hc}px;margin:0 auto;background:#fff;`;
+    const base = telaLarga() ? Math.min(W, area.clientHeight * p.vp0.width / p.vp0.height) : W;   // no PC a planta cabe inteira na janela
+    p.Wc = base * z; p.Hc = p.Wc * p.vp0.height / p.vp0.width;
+    const mt = telaLarga() ? Math.max(0, (area.clientHeight - p.Hc) / 2) : 0;
+    wrap.style.cssText = `position:relative;width:${p.Wc}px;height:${p.Hc}px;margin:${mt}px auto;background:#fff;`;
     return;
   }
   if (area._tipo === 'img') {
     const im = area._im, z = area._zoom || 1;
     const r = (im.naturalHeight / im.naturalWidth) || 1;
+    const L = telaLarga();
     if (rot === 0 || rot === 2) {
       wrap.style.cssText = '';
-      im.style.cssText = `display:block;margin:0 auto;max-width:none;width:${z * 100}%;` + (rot === 2 ? 'transform:rotate(180deg);' : '');
+      const wpx = L ? Math.min(W, H / r) * z : 0, mt = L ? Math.max(0, (H - wpx * r) / 2) : 0;
+      im.style.cssText = `display:block;margin:${mt}px auto 0;max-width:none;width:${L ? wpx + 'px' : z * 100 + '%'};` + (rot === 2 ? 'transform:rotate(180deg);' : '');
     } else {
-      const W0 = W * z, w = W0 / r;
-      wrap.style.cssText = `position:relative;width:${W0}px;height:${w}px;margin:0 auto;`;
+      const W0 = (L ? Math.min(W, H * r) : W) * z, w = W0 / r, mt = L ? Math.max(0, (H - w) / 2) : 0;
+      wrap.style.cssText = `position:relative;width:${W0}px;height:${w}px;margin:${mt}px auto 0;`;
       im.style.cssText = `position:absolute;left:0;top:0;max-width:none;transition:none;width:${w}px;height:${W0}px;transform-origin:0 0;transform:` +
         (rot === 1 ? `translate(${W0}px,0) rotate(90deg)` : `translate(0,${w}px) rotate(-90deg)`) + ';';
     }
@@ -244,6 +249,29 @@ function layoutV(area) {
     e.preventDefault();
     aplicar(g.a, g.z * dist(e.touches) / g.d, (e.touches[0].clientX + e.touches[1].clientX) / 2, (e.touches[0].clientY + e.touches[1].clientY) / 2);
   }, { passive: false });
+  // computador: roda do mouse amplia, arrastar move, duplo clique amplia/volta
+  document.addEventListener('wheel', e => {
+    const a = areaDe(e); if (!zoomavel(a)) return;
+    e.preventDefault();
+    const dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
+    aplicar(a, (a._zoom || 1) * Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.0018)), e.clientX, e.clientY); agendarRenderPdf(a);
+  }, { passive: false });
+  let arr = null;
+  document.addEventListener('mousedown', e => {
+    if (e.button !== 0) return;
+    const a = areaDe(e); if (!zoomavel(a)) return;
+    arr = { a, x: e.clientX, y: e.clientY, sl: a.scrollLeft, st: a.scrollTop };
+    a.classList.add('arrastando'); e.preventDefault();
+  });
+  document.addEventListener('mousemove', e => {
+    if (!arr) return;
+    arr.a.scrollLeft = arr.sl - (e.clientX - arr.x); arr.a.scrollTop = arr.st - (e.clientY - arr.y);
+  });
+  document.addEventListener('mouseup', () => { if (arr) { arr.a.classList.remove('arrastando'); const a = arr.a; arr = null; agendarRenderPdf(a); } });
+  document.addEventListener('dblclick', e => {
+    const a = areaDe(e); if (!zoomavel(a)) return;
+    aplicar(a, (a._zoom || 1) > 1.5 ? 1 : 3, e.clientX, e.clientY); agendarRenderPdf(a);
+  });
   const fim = e => { if (g && e.touches.length < 2) { const a = g.a; g = null; agendarRenderPdf(a); } };
   document.addEventListener('touchend', fim); document.addEventListener('touchcancel', fim);
 })();
@@ -444,7 +472,7 @@ window.compartilhar = function (tipo) {
 window.compartilharLink = async function () {
   const c = _compart; if (!c) return;
   fecharModal();
-  const texto = c.titulo + ' · Agentes Fiscais de Obras e Posturas';
+  const texto = c.titulo + ' · FiscMap';
   try { if (navigator.share) { await navigator.share({ title: c.titulo, text: texto, url: c.url }); return; } } catch (e) { if (e && e.name === 'AbortError') return; }
   try { await navigator.clipboard.writeText(c.url); toast('🔗 Link copiado. Cole onde quiser enviar.'); }
   catch (e) { abrirModal('🔗 Link', `<p style="font-size:13px;word-break:break-all;user-select:all">${esc(c.url)}</p><p class="d-nota">Selecione e copie o link acima.</p>`); }

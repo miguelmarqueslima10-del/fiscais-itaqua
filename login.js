@@ -30,7 +30,10 @@ let linkPendente = null;  // link compartilhado que deve abrir depois do login
 const lsGet = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
 const normUser = s => String(s || '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
-const userValido = s => /^[a-z0-9._-]{3,24}$/.test(s);
+const SENIOR_ID = 'senioradm', SENIOR_NOME = 'SêniorAdm';
+const SENIOR_SALT = 'AAECAwQFBgcICQoLDA0ODw==', SENIOR_HASH = 'sah/JpDiSsnP1sJvS/KbjDN1ef2q28hCRaj+mPbe1/8=';
+const RESERVADOS = [SENIOR_ID, 'admin', 'administrador', 'adm', 'senior'];
+const userValido = s => /^[a-z0-9._-]{3,24}$/.test(s) && RESERVADOS.indexOf(s) < 0;
 const normEmail = s => String(s || '').trim().toLowerCase();
 const emailValido = s => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(s);
 const b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
@@ -81,7 +84,7 @@ async function enviarEmail(para, assunto, mensagem) {
   const r = await fetch('https://api.emailjs.com/api/v1.0/email/send', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ service_id: c.service, template_id: c.template, user_id: c.key,
-      template_params: { to_email: para, subject: assunto, message: mensagem, app_name: 'Agentes Fiscais de Obras e Posturas' } })
+      template_params: { to_email: para, subject: assunto, message: mensagem, app_name: 'FiscMap' } })
   });
   if (!r.ok) throw new Error('email-falhou');
 }
@@ -91,7 +94,7 @@ function montar() {
   if ($('loginTela')) return;
   const d = document.createElement('div');
   d.id = 'loginTela';
-  d.innerHTML = '<div class="lg-caixa"><div class="lg-logo">📋</div><h1>Agentes Fiscais<br>de Obras e Posturas</h1><div id="lgConteudo"></div></div>';
+  d.innerHTML = '<div class="lg-caixa"><div class="lg-logo">📋</div><h1>FiscMap</h1><div class="lg-sub">Agentes Fiscais de Obras e Posturas</div><div id="lgConteudo"></div></div>';
   document.body.appendChild(d);
 }
 function msg(t, tipo) { const m = $('lgMsg'); if (m) { m.textContent = t || ''; m.className = 'lg-msg' + (tipo ? ' ' + tipo : ''); } }
@@ -106,7 +109,7 @@ function ver(nome, d) {
   const c = $('lgConteudo'); if (!c) return;
   const V = {
     entrar: () => `
-      <div class="lg-abas"><button id="lgAbaU" class="ativo" onclick="LG.aba('u')">Usuário</button><button id="lgAbaA" onclick="LG.aba('a')">Administrador</button></div>
+      <div class="lg-abas"><button id="lgAbaU" class="ativo" onclick="LG.aba('u')">Usuário</button><button id="lgAbaA" onclick="LG.aba('a')">Administrador</button><button id="lgAbaS" onclick="LG.aba('s')">Sênior</button></div>
       <div id="lgFormU">
         <label for="lgUser">Nome de usuário</label>
         <input id="lgUser" autocapitalize="off" autocomplete="username" spellcheck="false" ${enter('LG.entrar()')}>
@@ -121,6 +124,14 @@ function ver(nome, d) {
         <button class="lg-btn" onclick="LG.entrarAdmin()">Entrar como administrador</button>
         <p class="lg-nota">O administrador entra direto, sem precisar de aprovação.</p>
       </div>
+      <div id="lgFormS" hidden>
+        <label for="lgUserS">Usuário sênior</label>
+        <input id="lgUserS" autocapitalize="off" autocomplete="off" spellcheck="false" ${enter('LG.entrarSenior()')}>
+        <label for="lgSenhaS">Senha</label>
+        <input id="lgSenhaS" type="password" autocomplete="off" ${enter('LG.entrarSenior()')}>
+        <button class="lg-btn" onclick="LG.entrarSenior()">Entrar como sênior</button>
+        <p class="lg-nota">O sênior gerencia tudo e não pode ser removido.</p>
+      </div>
       <div id="lgMsg" class="lg-msg"></div>`,
     cadastro: () => `
       <h2>Criar conta</h2>
@@ -132,6 +143,9 @@ function ver(nome, d) {
       <input id="cdS1" type="password" autocomplete="new-password" placeholder="mínimo 6 caracteres">
       <label for="cdS2">Confirmar a senha</label>
       <input id="cdS2" type="password" autocomplete="new-password" ${enter('LG.cadastro()')}>
+      <label>Foto de perfil (opcional)</label>
+      <div class="lg-foto"><span id="cdFotoPrev" class="av grande">👤</span>
+        <label class="lg-btn cinza lg-arq">📷 Escolher foto<input id="cdFoto" type="file" accept="image/*" onchange="LG.fotoEscolhida(this,'cdFotoPrev')"></label></div>
       <button class="lg-btn" onclick="LG.cadastro()">Confirmar</button>
       <div class="lg-links"><a onclick="LG.ver('entrar')">← Voltar ao login</a></div>
       <div id="lgMsg" class="lg-msg"></div>`,
@@ -181,10 +195,12 @@ function liberar(s) {
   if (unsubEspera) { try { unsubEspera(); } catch (e) {} unsubEspera = null; }
   const t = $('loginTela'); if (t) t.remove();
   document.body.classList.remove('bloqueado');
-  const chip = $('chipUser'); if (chip) { chip.style.display = ''; $('chipUserNome').textContent = s.tipo === 'admin' ? 'Administrador' : s.usuario; }
-  if (s.tipo === 'admin') ouvirPedidos();
+  if (!s.foto) s.foto = lsGet('lg_foto_' + fotoChave(s), '');
+  const chip = $('chipUser'); if (chip) { chip.style.display = ''; $('chipUserNome').textContent = s.tipo === 'admin' ? 'Administrador' : (s.tipo === 'senior' ? SENIOR_NOME : s.usuario); }
+  pintarAvatar($('chipFoto'), s.foto, nomeSessao(s));
+  if (s.tipo === 'admin' || s.tipo === 'senior') ouvirPedidos();
   if (linkPendente && window.abrirLink) { const l = linkPendente; linkPendente = null; setTimeout(() => window.abrirLink(l), 150); }
-  if (window.toast) toast('👋 Bem-vindo' + (s.tipo === 'admin' ? ', administrador!' : ', ' + s.usuario + '!'));
+  if (window.toast) toast('👋 Bem-vindo' + (s.tipo === 'admin' ? ', administrador!' : s.tipo === 'senior' ? ', ' + SENIOR_NOME + '!' : ', ' + s.usuario + '!'));
 }
 
 async function entrarAdmin() {
@@ -196,6 +212,95 @@ async function entrarAdmin() {
     else { registrarFalha(); msg('Senha de administrador incorreta.'); $('lgSenhaA').value = ''; }
   } finally { ocupado(false); }
 }
+
+async function entrarSenior() {
+  if (checarBloqueio()) return;
+  const id = normUser($('lgUserS').value), senha = $('lgSenhaS').value;
+  if (!id || !senha) return msg('Preencha o usuário e a senha.');
+  ocupado(true, 'Conferindo…');
+  try {
+    const h = await derivar(senha, SENIOR_SALT);
+    if (id === SENIOR_ID && h === SENIOR_HASH) { zerarFalhas(); liberar({ tipo: 'senior' }); }
+    else { registrarFalha(); msg('Usuário ou senha do sênior incorretos.'); $('lgSenhaS').value = ''; }
+  } finally { ocupado(false); }
+}
+
+/* ─────────── foto de perfil ─────────── */
+const fotoChave = s => s.tipo === 'usuario' ? s.id : s.tipo;
+const nomeSessao = s => s.tipo === 'admin' ? 'Administrador' : s.tipo === 'senior' ? SENIOR_NOME : s.usuario;
+function pintarAvatar(el, foto, nome) {
+  if (!el) return;
+  if (foto) { el.textContent = ''; el.style.backgroundImage = 'url(' + foto + ')'; el.classList.add('com-foto'); }
+  else { el.style.backgroundImage = ''; el.classList.remove('com-foto'); el.textContent = (String(nome || '?').trim()[0] || '?').toUpperCase(); }
+}
+// reduz a foto para um quadrado de 160 px (fica com poucos KB e cabe no banco de dados)
+function reduzirFoto(file) {
+  return new Promise((ok, erro) => {
+    if (!file || !/^image\//.test(file.type)) return erro(new Error('tipo'));
+    const url = URL.createObjectURL(file), im = new Image();
+    im.onload = () => {
+      try {
+        const T = 160, c = document.createElement('canvas'); c.width = c.height = T;
+        const lado = Math.min(im.naturalWidth, im.naturalHeight);
+        c.getContext('2d').drawImage(im, (im.naturalWidth - lado) / 2, (im.naturalHeight - lado) / 2, lado, lado, 0, 0, T, T);
+        URL.revokeObjectURL(url); ok(c.toDataURL('image/jpeg', 0.8));
+      } catch (e) { erro(e); }
+    };
+    im.onerror = () => { URL.revokeObjectURL(url); erro(new Error('img')); };
+    im.src = url;
+  });
+}
+let fotoCad = '', fotoNova = null;      // foto escolhida no cadastro / no editor de foto
+async function fotoEscolhida(inp, prevId) {
+  const f = inp.files && inp.files[0]; if (!f) return;
+  try {
+    const d = await reduzirFoto(f);
+    if (prevId === 'cdFotoPrev') fotoCad = d; else fotoNova = d;
+    pintarAvatar($(prevId), d, '');
+  } catch (e) { if (window.toast) toast('Não foi possível usar essa imagem.'); }
+}
+function abrirFoto() {
+  const s = window.SESSAO; if (!s) return;
+  fotoNova = null;
+  abrirModal('📷 Foto de perfil', `
+    <div style="text-align:center"><span id="ftPrev" class="av enorme"></span></div>
+    <label class="lg-btn cinza lg-arq" style="margin:12px auto 0;max-width:260px">📷 Escolher foto<input type="file" accept="image/*" onchange="LG.fotoEscolhida(this,'ftPrev')"></label>
+    <p style="color:#777;font-size:12px;text-align:center;margin-top:8px">${s.tipo === 'usuario' ? 'A foto fica salva na sua conta.' : 'A foto fica salva só neste aparelho.'}</p>
+    <div class="btn-row"><button class="btn btn-gray" onclick="LG.fotoRemover()">Remover</button><button class="btn btn-blue" onclick="LG.fotoSalvar()">Salvar</button></div>`);
+  pintarAvatar($('ftPrev'), s.foto, nomeSessao(s));
+}
+async function fotoSalvar() {
+  const s = window.SESSAO; if (!s) return;
+  if (fotoNova === null) { fecharModal(); return; }
+  await gravarFoto(s, fotoNova);
+}
+async function fotoRemover() { const s = window.SESSAO; if (s) await gravarFoto(s, ''); }
+async function gravarFoto(s, d) {
+  try {
+    if (s.tipo === 'usuario') await gravarUsuario(s.id, { foto: d });
+    lsSet('lg_foto_' + fotoChave(s), d);
+    s.foto = d; pintarAvatar($('chipFoto'), d, nomeSessao(s));
+    fecharModal(); if (window.toast) toast(d ? '✅ Foto salva.' : 'Foto removida.');
+  } catch (e) { if (window.toast) toast('Não foi possível salvar a foto. Confira a internet.'); }
+}
+
+/* ─────────── olho para mostrar a senha ─────────── */
+function olhos() {
+  document.querySelectorAll('input[type=password]:not([data-olho])').forEach(inp => {
+    inp.setAttribute('data-olho', '1');
+    const w = document.createElement('span'); w.className = 'lg-olho';
+    inp.parentNode.insertBefore(w, inp); w.appendChild(inp);
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'lg-olho-bt';
+    b.setAttribute('aria-label', 'Mostrar senha'); b.title = 'Mostrar senha'; b.textContent = '👁';
+    b.addEventListener('mousedown', e => e.preventDefault());
+    b.addEventListener('click', () => {
+      const ver = inp.type === 'password'; inp.type = ver ? 'text' : 'password';
+      b.textContent = ver ? '🙈' : '👁'; b.title = ver ? 'Ocultar senha' : 'Mostrar senha'; inp.focus();
+    });
+    w.appendChild(b);
+  });
+}
+try { new MutationObserver(olhos).observe(document.body, { childList: true, subtree: true }); } catch (e) {}
 
 function cacheLocal() { try { return JSON.parse(lsGet('lg_cache', '{}')); } catch (e) { return {}; } }
 function guardarLocal(id, u) { const c = cacheLocal(); c[id] = { usuario: u.usuario, salt: u.salt, hash: u.hash }; lsSet('lg_cache', JSON.stringify(c)); }
@@ -211,13 +316,13 @@ async function entrar() {
     if (offline) {
       // sem internet: só entra quem já foi liberado neste aparelho
       const c = cacheLocal()[id];
-      if (c && (await derivar(senha, c.salt)) === c.hash) { zerarFalhas(); return liberar({ tipo: 'usuario', usuario: c.usuario, id }); }
+      if (c && (await derivar(senha, c.salt)) === c.hash) { zerarFalhas(); return liberar({ tipo: 'usuario', usuario: c.usuario, id, foto: lsGet('lg_foto_' + id, '') }); }
       return msg('Sem conexão com o servidor. Na primeira vez é preciso estar com internet.');
     }
     const h = await derivar(senha, u ? u.salt : novoSalt());   // sempre calcula, para não revelar se o usuário existe
     if (!u || h !== u.hash) { registrarFalha(); return msg('Usuário ou senha incorretos.'); }
     zerarFalhas();
-    if (u.status === 'aprovado') { guardarLocal(id, u); return liberar({ tipo: 'usuario', usuario: u.usuario, id }); }
+    if (u.status === 'aprovado') { guardarLocal(id, u); if (u.foto) lsSet('lg_foto_' + id, u.foto); return liberar({ tipo: 'usuario', usuario: u.usuario, id, foto: u.foto || '' }); }
     if (u.status === 'recusado') return ver('recusado');
     if (u.status !== 'aguardando') {
       await gravarUsuario(id, { status: 'aguardando', pedidoEm: Date.now() });
@@ -234,14 +339,14 @@ function esperar(id, u) {
   const m = window._fbModules;
   unsubEspera = m.onSnapshot(refUser(id), snap => {
     const x = snap.exists() ? snap.data() : null; if (!x) return;
-    if (x.status === 'aprovado') { guardarLocal(id, x); liberar({ tipo: 'usuario', usuario: x.usuario, id }); }
+    if (x.status === 'aprovado') { guardarLocal(id, x); if (x.foto) lsSet('lg_foto_' + id, x.foto); liberar({ tipo: 'usuario', usuario: x.usuario, id, foto: x.foto || '' }); }
     else if (x.status === 'recusado') ver('recusado');
   });
 }
 
 async function avisarAdmin(nome) {
   if (!window.ADMIN_EMAIL || !emailConfigurado()) return;
-  try { await enviarEmail(window.ADMIN_EMAIL, 'Pedido de acesso ao app', `${nome} quer entrar no app Agentes Fiscais de Obras e Posturas.\n\nAbra o app e toque no ícone de confirmações (✅) para aceitar ou recusar.`); } catch (e) {}
+  try { await enviarEmail(window.ADMIN_EMAIL, 'Pedido de acesso ao app', `${nome} quer entrar no app FiscMap.\n\nAbra o app e toque no ícone de confirmações (✅) para aceitar ou recusar.`); } catch (e) {}
 }
 
 /* ─────────── cadastro ─────────── */
@@ -264,7 +369,8 @@ async function cadastro() {
     if (await lerUsuario(id)) return msg('Esse nome de usuário já existe. Escolha outro.');
     if (await emailJaUsado(email)) return msg('Esse e-mail já tem uma conta. Use "Esqueci a senha" se precisar.');
     const salt = novoSalt(), hash = await derivar(s1, salt);
-    await gravarUsuario(id, { usuario: nome, email, salt, hash, status: 'novo', criado: Date.now() });
+    await gravarUsuario(id, { usuario: nome, email, salt, hash, status: 'novo', criado: Date.now(), foto: fotoCad || '' });
+    fotoCad = '';
     ver('criada', { user: id });
   } catch (er) {
     msg('Não foi possível criar a conta agora. Tente de novo.');
@@ -318,7 +424,7 @@ function ouvirPedidos() {
 }
 
 function abrirConfirmacoes() {
-  if (window.SESSAO && window.SESSAO.tipo === 'admin') return listaConfirmacoes();
+  if (window.SESSAO && (window.SESSAO.tipo === 'admin' || window.SESSAO.tipo === 'senior')) return listaConfirmacoes();
   abrirModal('🔒 Confirmações de acesso', `
     <p style="color:#555;margin-bottom:12px">Digite a senha do administrador para continuar:</p>
     <input type="password" id="cfSenha" placeholder="Senha de administrador" onkeydown="if(event.key==='Enter')LG.confirmarAdminCf()"/>
@@ -346,18 +452,30 @@ async function listaConfirmacoes() {
     docs = s.docs.map(d => ({ id: d.id || (d.ref && d.ref.id), ...d.data() }));
   } catch (e) { abrirModal('✅ Confirmações de acesso', '<p class="erro-msg">Não foi possível carregar. Confira a internet.</p>'); return; }
   const por = st => docs.filter(u => u.status === st).sort((a, b) => (b.pedidoEm || b.criado || 0) - (a.pedidoEm || a.criado || 0));
-  const item = (u, bt) => `<div class="cf-item"><div class="cf-nome"><b>${esc(u.usuario)}</b><small>${esc(u.email || '')}${u.pedidoEm ? ' · pediu em ' + quando(u.pedidoEm) : ''}</small></div><div class="cf-btns">${bt}</div></div>`;
+  const sr = !!(window.SESSAO && window.SESSAO.tipo === 'senior');
+  const item = (u, bt) => `<div class="cf-item"><span class="av ${u.foto ? 'com-foto' : ''}" style="${u.foto ? "background-image:url('" + esc(u.foto) + "')" : ''}">${u.foto ? '' : esc((u.usuario || '?')[0].toUpperCase())}</span><div class="cf-nome"><b>${esc(u.usuario)}</b><small>${esc(u.email || '')}${u.pedidoEm ? ' · pediu em ' + quando(u.pedidoEm) : ''}</small></div><div class="cf-btns">${bt}</div></div>`;
   const aceitar = u => `<button class="cf-ok" onclick="LG.decidir('${esc(u.id)}','aprovado')">✅ Aceitar</button>`;
   const recusar = u => `<button class="cf-no" onclick="LG.decidir('${esc(u.id)}','recusado')">❌ Recusar</button>`;
   const aguard = por('aguardando'), apr = por('aprovado'), rec = por('recusado'), novos = por('novo');
   const sec = (t, h) => `<div class="cf-sec">${t}</div>${h}`;
   let h = sec(`⏳ Querem entrar (${aguard.length})`, aguard.length ? aguard.map(u => item(u, aceitar(u) + recusar(u))).join('') : '<div class="cf-vazio">Nenhum pedido no momento.</div>');
-  if (apr.length) h += sec(`👥 Com acesso (${apr.length})`, apr.map(u => item(u, `<button class="cf-no" onclick="LG.decidir('${esc(u.id)}','recusado')">Remover acesso</button>`)).join(''));
-  if (rec.length) h += sec(`🚫 Recusados (${rec.length})`, rec.map(u => item(u, aceitar(u))).join(''));
+  if (apr.length) h += sec(`👥 Com acesso (${apr.length})`, apr.map(u => item(u, sr ? `<button class="cf-no" onclick="LG.decidir('${esc(u.id)}','recusado')">Remover acesso</button>` : '<small style="color:#999">só o sênior remove</small>')).join(''));
+  if (rec.length) h += sec(`🚫 Recusados (${rec.length})`, rec.map(u => item(u, aceitar(u) + (sr ? `<button class="cf-no" onclick="LG.excluir('${esc(u.id)}')">🗑 Excluir</button>` : ''))).join(''));
   if (novos.length) h += `<div class="cf-vazio" style="margin-top:12px">${novos.length} conta(s) criada(s) que ainda não tentaram entrar.</div>`;
   abrirModal('✅ Confirmações de acesso', h);
 }
+async function excluir(id) {
+  if (!window.SESSAO || window.SESSAO.tipo !== 'senior') return;
+  if (!confirm('Excluir esta conta de vez? A pessoa terá de criar a conta de novo.')) return;
+  try { await window._fbModules.deleteDoc(refUser(id)); if (window.toast) toast('🗑 Conta excluída.'); }
+  catch (e) { if (window.toast) toast('Não foi possível excluir. Tente de novo.'); }
+  listaConfirmacoes();
+}
 async function decidir(id, status) {
+  // tirar o acesso de quem já entrou é só do sênior
+  if (status === 'recusado' && !(window.SESSAO && window.SESSAO.tipo === 'senior')) {
+    try { const u = await lerUsuario(id); if (u && u.status === 'aprovado') { if (window.toast) toast('Só o sênior pode remover um acesso.'); return; } } catch (e) {}
+  }
   try {
     await gravarUsuario(id, { status, decididoEm: Date.now() });
     if (window.toast) toast(status === 'aprovado' ? '✅ Acesso liberado.' : '❌ Acesso negado.');
@@ -369,12 +487,13 @@ async function decidir(id, status) {
 function sair() { if (confirm('Sair do app?')) location.reload(); }
 
 window.LG = {
-  ver, entrar, entrarAdmin, cadastro, recuperar, redefinir,
+  ver, entrar, entrarAdmin, entrarSenior, cadastro, recuperar, redefinir, excluir,
+  foto: abrirFoto, fotoEscolhida, fotoSalvar, fotoRemover,
   abrirConfirmacoes, confirmarAdminCf, decidir, sair,
   aba(q) {
-    $('lgAbaU').classList.toggle('ativo', q === 'u'); $('lgAbaA').classList.toggle('ativo', q === 'a');
-    $('lgFormU').hidden = q !== 'u'; $('lgFormA').hidden = q !== 'a';
-    msg(''); const i = $(q === 'u' ? 'lgUser' : 'lgSenhaA'); if (i) i.focus();
+    $('lgAbaU').classList.toggle('ativo', q === 'u'); $('lgAbaA').classList.toggle('ativo', q === 'a'); $('lgAbaS').classList.toggle('ativo', q === 's');
+    $('lgFormU').hidden = q !== 'u'; $('lgFormA').hidden = q !== 'a'; $('lgFormS').hidden = q !== 's';
+    msg(''); const i = $(q === 'u' ? 'lgUser' : q === 'a' ? 'lgSenhaA' : 'lgUserS'); if (i) i.focus();
   }
 };
 
