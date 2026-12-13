@@ -761,8 +761,7 @@ async function salvarOrdem() {
 // ═══════════════════════════════════════
 function abrirAlterarSenha() {
   abrirModal('🔑 Alterar senha', `
-    <label>Senha atual</label>
-    <input type="password" id="spAtual" autocomplete="current-password"/>
+    ${window.SESSAO && window.SESSAO.tipo === 'senior' ? '' : '<label>Senha atual</label><input type="password" id="spAtual" autocomplete="current-password"/>'}
     <label>Nova senha</label>
     <input type="password" id="spNova" autocomplete="new-password"/>
     <label>Confirmar nova senha</label>
@@ -772,18 +771,19 @@ function abrirAlterarSenha() {
       <button class="btn btn-gray" onclick="abrirGerenciar()">Cancelar</button>
       <button class="btn btn-blue" onclick="salvarSenha()">Salvar senha</button>
     </div>`);
-  setTimeout(() => document.getElementById('spAtual')?.focus(), 100);
+  setTimeout(() => (document.getElementById('spAtual') || document.getElementById('spNova'))?.focus(), 100);
 }
 async function salvarSenha() {
   const err = t => { document.getElementById('spErro').textContent = t; };
-  const at = document.getElementById('spAtual').value;
+  const sr = !!(window.SESSAO && window.SESSAO.tipo === 'senior');   // o sênior troca sem saber a senha atual
+  const at = sr ? '' : document.getElementById('spAtual').value;
   const nv = document.getElementById('spNova').value;
   const cf = document.getElementById('spConf').value;
-  if (!at || !nv || !cf) return err('Preencha os três campos.');
-  if (await sha256(at) !== hashAtual()) return err('A senha atual está incorreta.');
+  if ((!sr && !at) || !nv || !cf) return err('Preencha todos os campos.');
+  if (!sr && await sha256(at) !== hashAtual()) return err('A senha atual está incorreta.');
   if (nv.length < 4) return err('A nova senha precisa ter pelo menos 4 caracteres.');
   if (nv !== cf) return err('A confirmação não é igual à nova senha.');
-  if (nv === at) return err('A nova senha precisa ser diferente da atual.');
+  if (!sr && nv === at) return err('A nova senha precisa ser diferente da atual.');
   try {
     const h = await sha256(nv);
     const { doc, setDoc } = window._fbModules;

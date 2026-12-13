@@ -119,10 +119,12 @@ function ver(nome, d) {
         <div class="lg-links"><a onclick="LG.ver('cadastro')">Criar conta</a><a onclick="LG.ver('recuperar')">Esqueci a senha</a></div>
       </div>
       <div id="lgFormA" hidden>
+        <label for="lgUserA">Seu nome de usuário</label>
+        <input id="lgUserA" autocapitalize="off" autocomplete="off" spellcheck="false" ${enter('LG.entrarAdmin()')}>
         <label for="lgSenhaA">Senha de administrador</label>
         <input id="lgSenhaA" type="password" autocomplete="current-password" ${enter('LG.entrarAdmin()')}>
         <button class="lg-btn" onclick="LG.entrarAdmin()">Entrar como administrador</button>
-        <p class="lg-nota">O administrador entra direto, sem precisar de aprovação.</p>
+        <p class="lg-nota">O administrador entra direto, sem precisar de aprovação. O nome de usuário aparece para o sênior, que pode remover o acesso.</p>
       </div>
       <div id="lgFormS" hidden>
         <label for="lgUserS">Usuário sênior</label>
@@ -196,20 +198,33 @@ function liberar(s) {
   const t = $('loginTela'); if (t) t.remove();
   document.body.classList.remove('bloqueado');
   if (!s.foto) s.foto = lsGet('lg_foto_' + fotoChave(s), '');
-  const chip = $('chipUser'); if (chip) { chip.style.display = ''; $('chipUserNome').textContent = s.tipo === 'admin' ? 'Administrador' : (s.tipo === 'senior' ? SENIOR_NOME : s.usuario); }
+  const chip = $('chipUser'); if (chip) { chip.style.display = ''; $('chipUserNome').textContent = nomeSessao(s) + (s.tipo === 'admin' ? ' (admin)' : s.tipo === 'senior' ? ' (sênior)' : ''); }
   pintarAvatar($('chipFoto'), s.foto, nomeSessao(s));
   if (s.tipo === 'admin' || s.tipo === 'senior') ouvirPedidos();
+  if (s.tipo === 'admin' && s.id) vigiarAdmin(s.id);
   if (linkPendente && window.abrirLink) { const l = linkPendente; linkPendente = null; setTimeout(() => window.abrirLink(l), 150); }
-  if (window.toast) toast('👋 Bem-vindo' + (s.tipo === 'admin' ? ', administrador!' : s.tipo === 'senior' ? ', ' + SENIOR_NOME + '!' : ', ' + s.usuario + '!'));
+  if (window.toast) toast('👋 Bem-vindo, ' + nomeSessao(s) + '!');
 }
 
+const ADM = id => 'adm~' + id;      // registro do administrador (fica junto das contas, mas com outro tipo)
 async function entrarAdmin() {
   if (checarBloqueio()) return;
-  const v = $('lgSenhaA').value; if (!v) return msg('Digite a senha de administrador.');
+  const nome = $('lgUserA').value.trim(), id = normUser(nome), v = $('lgSenhaA').value;
+  if (!nome || !v) return msg('Digite o seu nome de usuário e a senha de administrador.');
+  if (!userValido(id)) return msg('Usuário: de 3 a 24 caracteres, só letras, números, ponto, traço e sublinhado (sem espaço).');
   ocupado(true, 'Conferindo…');
   try {
-    if ((await sha256(v)) === hashAtual()) { zerarFalhas(); liberar({ tipo: 'admin' }); }
-    else { registrarFalha(); msg('Senha de administrador incorreta.'); $('lgSenhaA').value = ''; }
+    if ((await sha256(v)) !== hashAtual()) { registrarFalha(); msg('Senha de administrador incorreta.'); $('lgSenhaA').value = ''; return; }
+    let foto = '';
+    try {
+      if (await fbPronto()) {
+        const r = await lerUsuario(ADM(id));
+        if (r && r.status === 'removido') { msg('Este administrador foi removido pelo sênior.'); return; }
+        foto = (r && r.foto) || '';
+        await gravarUsuario(ADM(id), { usuario: nome, status: 'admin', ultimoAcesso: Date.now(), ...(r && r.criado ? {} : { criado: Date.now() }) });
+      }
+    } catch (e) { /* sem internet: entra mesmo assim, o registro é feito na próxima vez */ }
+    zerarFalhas(); liberar({ tipo: 'admin', usuario: nome, id, foto });
   } finally { ocupado(false); }
 }
 
@@ -226,8 +241,8 @@ async function entrarSenior() {
 }
 
 /* ─────────── foto de perfil ─────────── */
-const fotoChave = s => s.tipo === 'usuario' ? s.id : s.tipo;
-const nomeSessao = s => s.tipo === 'admin' ? 'Administrador' : s.tipo === 'senior' ? SENIOR_NOME : s.usuario;
+const fotoChave = s => s.tipo === 'usuario' ? s.id : (s.tipo === 'admin' && s.id ? 'adm_' + s.id : s.tipo);
+const nomeSessao = s => s.tipo === 'senior' ? SENIOR_NOME : (s.usuario || 'Administrador');
 function pintarAvatar(el, foto, nome) {
   if (!el) return;
   if (foto) { el.textContent = ''; el.style.backgroundImage = 'url(' + foto + ')'; el.classList.add('com-foto'); }
@@ -317,7 +332,7 @@ function abrirFoto() {
     <p class="lg-nota" style="text-align:center;margin:8px 0 2px">Arraste a foto para posicionar e use a barra para aproximar.</p>
     <input id="ftZoom" type="range" min="1" max="4" step="0.01" value="1" disabled oninput="LG.ftZoom(this.value)" style="width:100%">
     <label class="lg-btn cinza lg-arq" style="margin:10px auto 0;max-width:260px">📷 Escolher outra foto<input type="file" accept="image/*" onchange="LG.fotoCarregar(this)"></label>
-    <p style="color:#777;font-size:12px;text-align:center;margin-top:8px">${s.tipo === 'usuario' ? 'A foto fica salva na sua conta.' : 'A foto fica salva só neste aparelho.'}</p>
+    <p style="color:#777;font-size:12px;text-align:center;margin-top:8px">${s.tipo === 'usuario' ? 'A foto fica salva na sua conta.' : (s.tipo === 'admin' && s.id ? 'A foto fica salva no seu registro de administrador.' : 'A foto fica salva só neste aparelho.')}</p>
     <div class="btn-row"><button class="btn btn-gray" onclick="LG.fotoRemover()">Remover</button><button class="btn btn-blue" onclick="LG.fotoSalvar()">Salvar</button></div>`);
   ftArrastar();
   if (s.foto) ftCarregar(s.foto, false);     // abre a foto atual para reajustar
@@ -331,6 +346,7 @@ async function fotoRemover() { const s = window.SESSAO; if (s) await gravarFoto(
 async function gravarFoto(s, d) {
   try {
     if (s.tipo === 'usuario') await gravarUsuario(s.id, { foto: d });
+    else if (s.tipo === 'admin' && s.id) { try { await gravarUsuario(ADM(s.id), { foto: d }); } catch (e) {} }
     lsSet('lg_foto_' + fotoChave(s), d);
     s.foto = d; pintarAvatar($('chipFoto'), d, nomeSessao(s));
     fecharModal(); if (window.toast) toast(d ? '✅ Foto salva.' : 'Foto removida.');
@@ -463,6 +479,16 @@ async function redefinir() {
 }
 
 /* ─────────── administrador: aba de confirmações ─────────── */
+let unsubAdm = null;
+function vigiarAdmin(id) {      // se o sênior remover este administrador, ele sai do app na hora
+  try {
+    const m = window._fbModules; if (!m || !m.onSnapshot) return;
+    unsubAdm = m.onSnapshot(refUser(ADM(id)), snap => {
+      const d = snap.exists() ? snap.data() : null;
+      if (d && d.status === 'removido') { alert('Seu acesso de administrador foi removido pelo sênior.'); location.reload(); }
+    }, () => {});
+  } catch (e) {}
+}
 function ouvirPedidos() {
   try {
     const m = window._fbModules; if (!m || !m.where) return;
@@ -509,12 +535,39 @@ async function listaConfirmacoes() {
   const aceitar = u => `<button class="cf-ok" onclick="LG.decidir('${esc(u.id)}','aprovado')">✅ Aceitar</button>`;
   const recusar = u => `<button class="cf-no" onclick="LG.decidir('${esc(u.id)}','recusado')">❌ Recusar</button>`;
   const aguard = por('aguardando'), apr = por('aprovado'), rec = por('recusado'), novos = por('novo');
+  const sr = !!(window.SESSAO && window.SESSAO.tipo === 'senior');
+  const adms = docs.filter(u => String(u.id).indexOf('adm~') === 0 && u.status === 'admin').sort((a, b) => (b.ultimoAcesso || 0) - (a.ultimoAcesso || 0));
+  const admsRem = docs.filter(u => String(u.id).indexOf('adm~') === 0 && u.status === 'removido');
+  const quando = t => t ? new Date(t).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
+  const admItem = (u, bt) => `<div class="cf-item"><span class="av ${u.foto ? 'com-foto' : ''}" style="${u.foto ? "background-image:url('" + esc(u.foto) + "')" : ''}">${u.foto ? '' : esc((u.usuario || '?')[0].toUpperCase())}</span><div class="cf-nome"><b>${esc(u.usuario)}</b><small>último acesso: ${quando(u.ultimoAcesso)}</small></div><div class="cf-btns">${bt}</div></div>`;
   const sec = (t, h) => `<div class="cf-sec">${t}</div>${h}`;
   let h = sec(`⏳ Querem entrar (${aguard.length})`, aguard.length ? aguard.map(u => item(u, aceitar(u) + recusar(u))).join('') : '<div class="cf-vazio">Nenhum pedido no momento.</div>');
   if (apr.length) h += sec(`👥 Com acesso (${apr.length})`, apr.map(u => item(u, `<button class="cf-no" onclick="LG.decidir('${esc(u.id)}','recusado')">Remover acesso</button>`)).join(''));
   if (rec.length) h += sec(`🚫 Recusados (${rec.length})`, rec.map(u => item(u, aceitar(u) + `<button class="cf-no" onclick="LG.excluir('${esc(u.id)}')">🗑 Excluir</button>`)).join(''));
+  const euAdm = window.SESSAO && window.SESSAO.tipo === 'admin' ? ADM(window.SESSAO.id) : '';
+  h += sec(`🛡 Administradores (${adms.length})`, adms.length ? adms.map(u => admItem(u, sr ? `<button class="cf-no" onclick="LG.admRemover('${esc(u.id)}')">Remover</button>` : (u.id === euAdm ? '<small style="color:#999">você</small>' : '<small style="color:#999">só o sênior remove</small>'))).join('') : '<div class="cf-vazio">Nenhum administrador registrado ainda.</div>');
+  if (sr && admsRem.length) h += sec(`🚫 Administradores removidos (${admsRem.length})`, admsRem.map(u => admItem(u, `<button class="cf-ok" onclick="LG.admRestaurar('${esc(u.id)}')">Restaurar</button><button class="cf-no" onclick="LG.admExcluir('${esc(u.id)}')">🗑</button>`)).join(''));
+  if (sr) h += '<button class="btn btn-gray" style="width:100%;margin-top:10px" onclick="abrirAlterarSenha()">🔑 Trocar a senha de administrador</button><p class="lg-nota" style="margin-top:6px">Quem foi removido só fica de fora com o mesmo nome. Para impedir que ele entre com outro nome, troque a senha de administrador.</p>';
   if (novos.length) h += `<div class="cf-vazio" style="margin-top:12px">${novos.length} conta(s) criada(s) que ainda não tentaram entrar.</div>`;
   abrirModal('✅ Confirmações de acesso', h);
+}
+async function admRemover(id) {
+  if (!window.SESSAO || window.SESSAO.tipo !== 'senior' || String(id).indexOf('adm~') !== 0) return;
+  if (!confirm('Remover este administrador? Ele sai do app na hora e não entra mais com esse nome.')) return;
+  try { await gravarUsuario(id, { status: 'removido', removidoEm: Date.now() }); if (window.toast) toast('Administrador removido. Se quiser, troque a senha de administrador.'); }
+  catch (e) { if (window.toast) toast('Não foi possível remover. Confira a internet.'); }
+  listaConfirmacoes();
+}
+async function admRestaurar(id) {
+  if (!window.SESSAO || window.SESSAO.tipo !== 'senior' || String(id).indexOf('adm~') !== 0) return;
+  try { await gravarUsuario(id, { status: 'admin' }); if (window.toast) toast('✅ Administrador restaurado.'); } catch (e) { if (window.toast) toast('Não foi possível restaurar.'); }
+  listaConfirmacoes();
+}
+async function admExcluir(id) {
+  if (!window.SESSAO || window.SESSAO.tipo !== 'senior' || String(id).indexOf('adm~') !== 0) return;
+  if (!confirm('Excluir o registro deste administrador de vez? Ele poderá entrar de novo com esse nome.')) return;
+  try { await window._fbModules.deleteDoc(refUser(id)); } catch (e) { if (window.toast) toast('Não foi possível excluir.'); }
+  listaConfirmacoes();
 }
 async function excluir(id) {
   if (id === SENIOR_ID) return;
@@ -537,7 +590,7 @@ async function decidir(id, status) {
 function sair() { if (confirm('Sair do app?')) location.reload(); }
 
 window.LG = {
-  ver, entrar, entrarAdmin, entrarSenior, cadastro, recuperar, redefinir, excluir,
+  ver, entrar, entrarAdmin, entrarSenior, admRemover, admRestaurar, admExcluir, cadastro, recuperar, redefinir, excluir,
   foto: abrirFoto, fotoEscolhida, fotoCarregar, ftZoom, fotoSalvar, fotoRemover,
   abrirConfirmacoes, confirmarAdminCf, decidir, sair,
   aba(q) {
