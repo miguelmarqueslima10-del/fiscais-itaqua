@@ -259,20 +259,73 @@ async function fotoEscolhida(inp, prevId) {
     pintarAvatar($(prevId), d, '');
   } catch (e) { if (window.toast) toast('Não foi possível usar essa imagem.'); }
 }
+const FT_BOX = 220;
+let ft = null;     // editor: { im, nw, nh, cover, z, ox, oy }
+function ftAplicar() {
+  if (!ft) return;
+  const sc = ft.cover * ft.z, w = ft.nw * sc, h = ft.nh * sc;
+  ft.ox = Math.min(0, Math.max(FT_BOX - w, ft.ox)); ft.oy = Math.min(0, Math.max(FT_BOX - h, ft.oy));
+  const im = $('ftImg'); if (!im) return;
+  im.style.width = w + 'px'; im.style.height = h + 'px'; im.style.left = ft.ox + 'px'; im.style.top = ft.oy + 'px';
+}
+function ftCarregar(url, revogar) {
+  const im = new Image();
+  im.onload = () => {
+    ft = { im, nw: im.naturalWidth, nh: im.naturalHeight, z: 1, ox: 0, oy: 0 };
+    ft.cover = FT_BOX / Math.min(ft.nw, ft.nh);
+    ft.ox = (FT_BOX - ft.nw * ft.cover) / 2; ft.oy = (FT_BOX - ft.nh * ft.cover) / 2;
+    const el = $('ftImg'); if (!el) return;
+    el.src = url; el.style.display = ''; const z = $('ftZoom'); if (z) { z.value = 1; z.disabled = false; }
+    const v = $('ftVazio'); if (v) v.style.display = 'none';
+    ftAplicar(); fotoNova = '';        // '' = há alteração para salvar
+    if (revogar) setTimeout(() => URL.revokeObjectURL(url), 5000);
+  };
+  im.onerror = () => { if (window.toast) toast('Não foi possível usar essa imagem.'); };
+  im.src = url;
+}
+function ftZoom(v) {
+  if (!ft) return;
+  const antes = ft.cover * ft.z, cx = (FT_BOX / 2 - ft.ox) / antes, cy = (FT_BOX / 2 - ft.oy) / antes;
+  ft.z = Math.min(4, Math.max(1, +v || 1));
+  const sc = ft.cover * ft.z; ft.ox = FT_BOX / 2 - cx * sc; ft.oy = FT_BOX / 2 - cy * sc;
+  ftAplicar(); fotoNova = '';
+}
+function ftArrastar() {
+  const box = $('ftBox'); if (!box) return;
+  let d = null;
+  box.addEventListener('pointerdown', e => { if (!ft) return; d = { x: e.clientX, y: e.clientY, ox: ft.ox, oy: ft.oy }; try { box.setPointerCapture(e.pointerId); } catch (x) {} });
+  box.addEventListener('pointermove', e => { if (!d || !ft) return; ft.ox = d.ox + e.clientX - d.x; ft.oy = d.oy + e.clientY - d.y; ftAplicar(); fotoNova = ''; });
+  const fim = () => { d = null; };
+  box.addEventListener('pointerup', fim); box.addEventListener('pointercancel', fim);
+  box.addEventListener('wheel', e => { if (!ft) return; e.preventDefault(); const z = $('ftZoom'); const n = Math.min(4, Math.max(1, ft.z * Math.exp(-e.deltaY * 0.002))); z.value = n; ftZoom(n); }, { passive: false });
+}
+function ftGerar() {   // recorta o que está dentro do círculo e reduz para 160 px
+  const sc = ft.cover * ft.z, c = document.createElement('canvas'); c.width = c.height = 160;
+  c.getContext('2d').drawImage(ft.im, -ft.ox / sc, -ft.oy / sc, FT_BOX / sc, FT_BOX / sc, 0, 0, 160, 160);
+  return c.toDataURL('image/jpeg', 0.82);
+}
+function fotoCarregar(inp) {
+  const f = inp.files && inp.files[0]; if (!f) return;
+  if (!/^image\//.test(f.type)) { if (window.toast) toast('Escolha uma imagem.'); return; }
+  ftCarregar(URL.createObjectURL(f), true);
+}
 function abrirFoto() {
   const s = window.SESSAO; if (!s) return;
-  fotoNova = null;
+  fotoNova = null; ft = null;
   abrirModal('📷 Foto de perfil', `
-    <div style="text-align:center"><span id="ftPrev" class="av enorme"></span></div>
-    <label class="lg-btn cinza lg-arq" style="margin:12px auto 0;max-width:260px">📷 Escolher foto<input type="file" accept="image/*" onchange="LG.fotoEscolhida(this,'ftPrev')"></label>
+    <div id="ftBox" class="ft-box"><img id="ftImg" alt="" style="display:none"><span id="ftVazio" class="ft-vazio">${esc((nomeSessao(s)[0] || '?').toUpperCase())}</span></div>
+    <p class="lg-nota" style="text-align:center;margin:8px 0 2px">Arraste a foto para posicionar e use a barra para aproximar.</p>
+    <input id="ftZoom" type="range" min="1" max="4" step="0.01" value="1" disabled oninput="LG.ftZoom(this.value)" style="width:100%">
+    <label class="lg-btn cinza lg-arq" style="margin:10px auto 0;max-width:260px">📷 Escolher outra foto<input type="file" accept="image/*" onchange="LG.fotoCarregar(this)"></label>
     <p style="color:#777;font-size:12px;text-align:center;margin-top:8px">${s.tipo === 'usuario' ? 'A foto fica salva na sua conta.' : 'A foto fica salva só neste aparelho.'}</p>
     <div class="btn-row"><button class="btn btn-gray" onclick="LG.fotoRemover()">Remover</button><button class="btn btn-blue" onclick="LG.fotoSalvar()">Salvar</button></div>`);
-  pintarAvatar($('ftPrev'), s.foto, nomeSessao(s));
+  ftArrastar();
+  if (s.foto) ftCarregar(s.foto, false);     // abre a foto atual para reajustar
 }
 async function fotoSalvar() {
   const s = window.SESSAO; if (!s) return;
-  if (fotoNova === null) { fecharModal(); return; }
-  await gravarFoto(s, fotoNova);
+  if (fotoNova === null || !ft) { fecharModal(); return; }
+  await gravarFoto(s, ftGerar());
 }
 async function fotoRemover() { const s = window.SESSAO; if (s) await gravarFoto(s, ''); }
 async function gravarFoto(s, d) {
@@ -452,30 +505,27 @@ async function listaConfirmacoes() {
     docs = s.docs.map(d => ({ id: d.id || (d.ref && d.ref.id), ...d.data() }));
   } catch (e) { abrirModal('✅ Confirmações de acesso', '<p class="erro-msg">Não foi possível carregar. Confira a internet.</p>'); return; }
   const por = st => docs.filter(u => u.status === st).sort((a, b) => (b.pedidoEm || b.criado || 0) - (a.pedidoEm || a.criado || 0));
-  const sr = !!(window.SESSAO && window.SESSAO.tipo === 'senior');
   const item = (u, bt) => `<div class="cf-item"><span class="av ${u.foto ? 'com-foto' : ''}" style="${u.foto ? "background-image:url('" + esc(u.foto) + "')" : ''}">${u.foto ? '' : esc((u.usuario || '?')[0].toUpperCase())}</span><div class="cf-nome"><b>${esc(u.usuario)}</b><small>${esc(u.email || '')}${u.pedidoEm ? ' · pediu em ' + quando(u.pedidoEm) : ''}</small></div><div class="cf-btns">${bt}</div></div>`;
   const aceitar = u => `<button class="cf-ok" onclick="LG.decidir('${esc(u.id)}','aprovado')">✅ Aceitar</button>`;
   const recusar = u => `<button class="cf-no" onclick="LG.decidir('${esc(u.id)}','recusado')">❌ Recusar</button>`;
   const aguard = por('aguardando'), apr = por('aprovado'), rec = por('recusado'), novos = por('novo');
   const sec = (t, h) => `<div class="cf-sec">${t}</div>${h}`;
   let h = sec(`⏳ Querem entrar (${aguard.length})`, aguard.length ? aguard.map(u => item(u, aceitar(u) + recusar(u))).join('') : '<div class="cf-vazio">Nenhum pedido no momento.</div>');
-  if (apr.length) h += sec(`👥 Com acesso (${apr.length})`, apr.map(u => item(u, sr ? `<button class="cf-no" onclick="LG.decidir('${esc(u.id)}','recusado')">Remover acesso</button>` : '<small style="color:#999">só o sênior remove</small>')).join(''));
-  if (rec.length) h += sec(`🚫 Recusados (${rec.length})`, rec.map(u => item(u, aceitar(u) + (sr ? `<button class="cf-no" onclick="LG.excluir('${esc(u.id)}')">🗑 Excluir</button>` : ''))).join(''));
+  if (apr.length) h += sec(`👥 Com acesso (${apr.length})`, apr.map(u => item(u, `<button class="cf-no" onclick="LG.decidir('${esc(u.id)}','recusado')">Remover acesso</button>`)).join(''));
+  if (rec.length) h += sec(`🚫 Recusados (${rec.length})`, rec.map(u => item(u, aceitar(u) + `<button class="cf-no" onclick="LG.excluir('${esc(u.id)}')">🗑 Excluir</button>`)).join(''));
   if (novos.length) h += `<div class="cf-vazio" style="margin-top:12px">${novos.length} conta(s) criada(s) que ainda não tentaram entrar.</div>`;
   abrirModal('✅ Confirmações de acesso', h);
 }
 async function excluir(id) {
-  if (!window.SESSAO || window.SESSAO.tipo !== 'senior') return;
+  if (id === SENIOR_ID) return;
+  if (!window.SESSAO || (window.SESSAO.tipo !== 'senior' && window.SESSAO.tipo !== 'admin')) return;
   if (!confirm('Excluir esta conta de vez? A pessoa terá de criar a conta de novo.')) return;
   try { await window._fbModules.deleteDoc(refUser(id)); if (window.toast) toast('🗑 Conta excluída.'); }
   catch (e) { if (window.toast) toast('Não foi possível excluir. Tente de novo.'); }
   listaConfirmacoes();
 }
 async function decidir(id, status) {
-  // tirar o acesso de quem já entrou é só do sênior
-  if (status === 'recusado' && !(window.SESSAO && window.SESSAO.tipo === 'senior')) {
-    try { const u = await lerUsuario(id); if (u && u.status === 'aprovado') { if (window.toast) toast('Só o sênior pode remover um acesso.'); return; } } catch (e) {}
-  }
+  if (id === SENIOR_ID) return;
   try {
     await gravarUsuario(id, { status, decididoEm: Date.now() });
     if (window.toast) toast(status === 'aprovado' ? '✅ Acesso liberado.' : '❌ Acesso negado.');
@@ -488,7 +538,7 @@ function sair() { if (confirm('Sair do app?')) location.reload(); }
 
 window.LG = {
   ver, entrar, entrarAdmin, entrarSenior, cadastro, recuperar, redefinir, excluir,
-  foto: abrirFoto, fotoEscolhida, fotoSalvar, fotoRemover,
+  foto: abrirFoto, fotoEscolhida, fotoCarregar, ftZoom, fotoSalvar, fotoRemover,
   abrirConfirmacoes, confirmarAdminCf, decidir, sair,
   aba(q) {
     $('lgAbaU').classList.toggle('ativo', q === 'u'); $('lgAbaA').classList.toggle('ativo', q === 'a'); $('lgAbaS').classList.toggle('ativo', q === 's');

@@ -166,3 +166,8 @@ body.bloqueado{overflow:hidden}
 .lg-foto{display:flex;align-items:center;gap:12px;margin-top:4px}
 .lg-arq{position:relative;overflow:hidden;text-align:center;cursor:pointer;margin:0;flex:1}
 .lg-arq input{position:absolute;inset:0;opacity:0;cursor:pointer;font-size:0}
+
+/* editor da foto de perfil */
+.ft-box{width:220px;height:220px;border-radius:50%;overflow:hidden;position:relative;margin:4px auto 0;background:#0D3B66;touch-action:none;cursor:grab;box-shadow:0 0 0 3px #fff,0 0 0 5px #C5CEDB}
+.ft-box img{position:absolute;max-width:none;user-select:none;-webkit-user-drag:none;pointer-events:none}
+.ft-vazio{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#fff;font-size:80px;font-weight:700}
