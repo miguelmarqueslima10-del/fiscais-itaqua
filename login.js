@@ -1,0 +1,392 @@
+/* ════════════════════════════════════════════════════════════════
+   LOGIN · CADASTRO · APROVAÇÃO DO ADMIN · RECUPERAR SENHA
+   (script clássico: usa sha256, hashAtual, abrirModal, fecharModal, toast do index.html)
+
+   Como funciona:
+   - Ao abrir o app, aparece a tela de login. Nada fica "lembrado": toda vez que abre, entra de novo.
+   - Administrador: entra só com a senha de admin, sem aprovação.
+   - Usuário: cria conta (e-mail confirmado por código), faz login e, na PRIMEIRA vez,
+     o administrador precisa aceitar na aba ✅ Confirmações. Depois disso não precisa mais.
+   - Contas ficam na coleção "usuarios" do Firestore. A senha é guardada só como hash (PBKDF2).
+   - E-mails são enviados pelo EmailJS (config.js).
+   ════════════════════════════════════════════════════════════════ */
+(function () {
+'use strict';
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const COL = 'usuarios';
+const LIMITE_FALHAS = 5, BLOQUEIO_MS = 60000, CODIGO_MS = 10 * 60000, REENVIO_MS = 60000, CODIGO_TENT = 5;
+const cfgEmail = () => window.EMAILJS || {};
+const emailConfigurado = () => { const c = cfgEmail(); return !!(c.service && c.template && c.key); };
+
+window.SESSAO = null;
+let pend = null;          // cadastro ou recuperação em andamento (fica só na memória)
+let unsubEspera = null;   // acompanha a aprovação enquanto a pessoa espera
+let unsubPedidos = null;  // admin: avisos de novos pedidos
+let linkPendente = null;  // link compartilhado que deve abrir depois do login
+
+/* ─────────── utilidades ─────────── */
+const lsGet = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+const normUser = s => String(s || '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+const userValido = s => /^[a-z0-9._-]{3,24}$/.test(s);
+const normEmail = s => String(s || '').trim().toLowerCase();
+const emailValido = s => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(s);
+const b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
+const deB64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const novoSalt = () => b64(crypto.getRandomValues(new Uint8Array(16)));
+async function derivar(senha, saltB64) {
+  const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(senha), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: deB64(saltB64), iterations: 150000, hash: 'SHA-256' }, k, 256);
+  return b64(bits);
+}
+
+/* ─────────── bloqueio por tentativas erradas (neste aparelho) ─────────── */
+function falhas() { try { return JSON.parse(lsGet('lg_falhas', '{}')); } catch (e) { return {}; } }
+function bloqueadoAte() { return falhas().ate || 0; }
+function registrarFalha() {
+  const f = falhas(); f.n = (f.n || 0) + 1;
+  if (f.n >= LIMITE_FALHAS) { f.ate = Date.now() + BLOQUEIO_MS; f.n = 0; }
+  lsSet('lg_falhas', JSON.stringify(f));
+}
+const zerarFalhas = () => lsSet('lg_falhas', '{}');
+function checarBloqueio() {
+  const resta = bloqueadoAte() - Date.now();
+  if (resta > 0) { msg(`Muitas tentativas erradas. Espere ${Math.ceil(resta / 1000)} segundos.`); return true; }
+  return false;
+}
+
+/* ─────────── Firebase ─────────── */
+function fbPronto() {
+  return new Promise(res => {
+    if (window._db && window._fbModules) return res(true);
+    const t = setTimeout(() => res(false), 8000);
+    window.addEventListener('firebase-ready', () => { clearTimeout(t); res(true); }, { once: true });
+  });
+}
+const refUser = id => { const m = window._fbModules; return m.doc(m.collection(window._db, COL), id); };
+async function lerUsuario(id) { const s = await window._fbModules.getDoc(refUser(id)); return s.exists() ? s.data() : null; }
+const gravarUsuario = (id, dados) => window._fbModules.setDoc(refUser(id), dados, { merge: true });
+async function emailJaUsado(email) {
+  const m = window._fbModules;
+  const s = await m.getDocs(m.query(m.collection(window._db, COL), m.where('email', '==', email)));
+  return !s.empty;
+}
+
+/* ─────────── e-mail (EmailJS) ─────────── */
+async function enviarEmail(para, assunto, mensagem) {
+  const c = cfgEmail();
+  if (!emailConfigurado()) throw new Error('email-nao-configurado');
+  const r = await fetch('https://api.emailjs.com/api/v1.0/email/send', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ service_id: c.service, template_id: c.template, user_id: c.key,
+      template_params: { to_email: para, subject: assunto, message: mensagem, app_name: 'Agentes Fiscais de Obras e Posturas' } })
+  });
+  if (!r.ok) throw new Error('email-falhou');
+}
+
+/* ─────────── tela ─────────── */
+function montar() {
+  if ($('loginTela')) return;
+  const d = document.createElement('div');
+  d.id = 'loginTela';
+  d.innerHTML = '<div class="lg-caixa"><div class="lg-logo">📋</div><h1>Agentes Fiscais<br>de Obras e Posturas</h1><div id="lgConteudo"></div></div>';
+  document.body.appendChild(d);
+}
+function msg(t, tipo) { const m = $('lgMsg'); if (m) { m.textContent = t || ''; m.className = 'lg-msg' + (tipo ? ' ' + tipo : ''); } }
+function ocupado(on, texto) {
+  document.querySelectorAll('#lgConteudo .lg-btn').forEach(b => { b.disabled = on; });
+  if (on && texto) msg(texto, 'info');
+}
+const enter = fn => `onkeydown="if(event.key==='Enter'){${fn}}"`;
+
+function ver(nome, d) {
+  if (unsubEspera && nome !== 'aguardando') { try { unsubEspera(); } catch (e) {} unsubEspera = null; }
+  const c = $('lgConteudo'); if (!c) return;
+  const V = {
+    entrar: () => `
+      <div class="lg-abas"><button id="lgAbaU" class="ativo" onclick="LG.aba('u')">Usuário</button><button id="lgAbaA" onclick="LG.aba('a')">Administrador</button></div>
+      <div id="lgFormU">
+        <label for="lgUser">Nome de usuário</label>
+        <input id="lgUser" autocapitalize="off" autocomplete="username" spellcheck="false" ${enter('LG.entrar()')}>
+        <label for="lgSenha">Senha</label>
+        <input id="lgSenha" type="password" autocomplete="current-password" ${enter('LG.entrar()')}>
+        <button class="lg-btn" onclick="LG.entrar()">Confirmar</button>
+        <div class="lg-links"><a onclick="LG.ver('cadastro')">Criar conta</a><a onclick="LG.ver('recuperar')">Esqueci a senha</a></div>
+      </div>
+      <div id="lgFormA" hidden>
+        <label for="lgSenhaA">Senha de administrador</label>
+        <input id="lgSenhaA" type="password" autocomplete="current-password" ${enter('LG.entrarAdmin()')}>
+        <button class="lg-btn" onclick="LG.entrarAdmin()">Entrar como administrador</button>
+        <p class="lg-nota">O administrador entra direto, sem precisar de aprovação.</p>
+      </div>
+      <div id="lgMsg" class="lg-msg"></div>`,
+    cadastro: () => `
+      <h2>Criar conta</h2>
+      <label for="cdUser">Nome de usuário</label>
+      <input id="cdUser" autocapitalize="off" autocomplete="username" spellcheck="false" placeholder="ex: joao.silva">
+      <label for="cdEmail">E-mail</label>
+      <input id="cdEmail" type="email" autocomplete="email" autocapitalize="off" placeholder="seu@email.com">
+      <label for="cdS1">Senha</label>
+      <input id="cdS1" type="password" autocomplete="new-password" placeholder="mínimo 6 caracteres">
+      <label for="cdS2">Confirmar a senha</label>
+      <input id="cdS2" type="password" autocomplete="new-password" ${enter('LG.cadastro()')}>
+      <button class="lg-btn" onclick="LG.cadastro()">Confirmar</button>
+      <div class="lg-links"><a onclick="LG.ver('entrar')">← Voltar ao login</a></div>
+      <div id="lgMsg" class="lg-msg"></div>`,
+    criada: () => `
+      <h2>✅ Conta criada!</h2>
+      <p class="lg-nota">Agora faça o login com o seu usuário e senha. No primeiro acesso, o administrador precisa liberar a sua entrada.</p>
+      <button class="lg-btn" onclick="LG.ver('entrar',{user:'${esc(d && d.user || '')}'})">Ir para o login</button>`,
+    recuperar: () => `
+      <h2>Recuperar a senha</h2>
+      <p class="lg-nota">Digite o seu usuário e o e-mail cadastrado para criar uma senha nova.</p>
+      <label for="rcUser">Nome de usuário</label>
+      <input id="rcUser" autocapitalize="off" spellcheck="false">
+      <label for="rcEmail">E-mail</label>
+      <input id="rcEmail" type="email" autocapitalize="off" ${enter('LG.recuperar()')}>
+      <button class="lg-btn" onclick="LG.recuperar()">Confirmar</button>
+      <div class="lg-links"><a onclick="LG.ver('entrar')">← Voltar ao login</a></div>
+      <div id="lgMsg" class="lg-msg"></div>`,
+    recCodigo: () => `
+      <h2>Nova senha</h2>
+      <p class="lg-nota">Dados conferidos! Digite a senha nova e confirme.</p>
+      <label for="rcS1">Senha nova</label>
+      <input id="rcS1" type="password" autocomplete="new-password" placeholder="mínimo 6 caracteres">
+      <label for="rcS2">Confirmar a senha nova</label>
+      <input id="rcS2" type="password" autocomplete="new-password" ${enter('LG.redefinir()')}>
+      <button class="lg-btn" onclick="LG.redefinir()">Confirmar</button>
+      <div class="lg-links"><a onclick="LG.ver('recuperar')">← Voltar</a></div>
+      <div id="lgMsg" class="lg-msg"></div>`,
+    aguardando: () => `
+      <h2>⏳ Aguardando liberação</h2>
+      <p class="lg-nota">Olá, <b>${esc(d.nome)}</b>! Pedimos ao administrador para liberar a sua entrada. Mantenha esta tela aberta: ela entra sozinha quando ele aceitar.</p>
+      <div class="lg-espera"></div>
+      <button class="lg-btn cinza" onclick="LG.ver('entrar')">Voltar</button>`,
+    recusado: () => `
+      <h2>Acesso não liberado</h2>
+      <p class="lg-nota">O administrador não liberou o seu acesso. Fale com ele se achar que foi um engano.</p>
+      <button class="lg-btn cinza" onclick="LG.ver('entrar')">Voltar</button>`
+  };
+  c.innerHTML = V[nome]();
+  if (nome === 'entrar' && d && d.user) { $('lgUser').value = d.user; setTimeout(() => $('lgSenha') && $('lgSenha').focus(), 50); }
+  else setTimeout(() => { const i = c.querySelector('input'); if (i) i.focus(); }, 50);
+  if (nome === 'entrar' && d && d.nota) msg(d.nota, 'ok');
+}
+
+/* ─────────── entrar ─────────── */
+function liberar(s) {
+  window.SESSAO = s;
+  if (unsubEspera) { try { unsubEspera(); } catch (e) {} unsubEspera = null; }
+  const t = $('loginTela'); if (t) t.remove();
+  document.body.classList.remove('bloqueado');
+  const chip = $('chipUser'); if (chip) { chip.style.display = ''; $('chipUserNome').textContent = s.tipo === 'admin' ? 'Administrador' : s.usuario; }
+  if (s.tipo === 'admin') ouvirPedidos();
+  if (linkPendente && window.abrirLink) { const l = linkPendente; linkPendente = null; setTimeout(() => window.abrirLink(l), 150); }
+  if (window.toast) toast('👋 Bem-vindo' + (s.tipo === 'admin' ? ', administrador!' : ', ' + s.usuario + '!'));
+}
+
+async function entrarAdmin() {
+  if (checarBloqueio()) return;
+  const v = $('lgSenhaA').value; if (!v) return msg('Digite a senha de administrador.');
+  ocupado(true, 'Conferindo…');
+  try {
+    if ((await sha256(v)) === hashAtual()) { zerarFalhas(); liberar({ tipo: 'admin' }); }
+    else { registrarFalha(); msg('Senha de administrador incorreta.'); $('lgSenhaA').value = ''; }
+  } finally { ocupado(false); }
+}
+
+function cacheLocal() { try { return JSON.parse(lsGet('lg_cache', '{}')); } catch (e) { return {}; } }
+function guardarLocal(id, u) { const c = cacheLocal(); c[id] = { usuario: u.usuario, salt: u.salt, hash: u.hash }; lsSet('lg_cache', JSON.stringify(c)); }
+
+async function entrar() {
+  if (checarBloqueio()) return;
+  const id = normUser($('lgUser').value), senha = $('lgSenha').value;
+  if (!id || !senha) return msg('Preencha o usuário e a senha.');
+  ocupado(true, 'Entrando…');
+  try {
+    let u = null, offline = false;
+    try { if (!(await fbPronto())) throw new Error('sem-firebase'); u = await lerUsuario(id); } catch (e) { offline = true; }
+    if (offline) {
+      // sem internet: só entra quem já foi liberado neste aparelho
+      const c = cacheLocal()[id];
+      if (c && (await derivar(senha, c.salt)) === c.hash) { zerarFalhas(); return liberar({ tipo: 'usuario', usuario: c.usuario, id }); }
+      return msg('Sem conexão com o servidor. Na primeira vez é preciso estar com internet.');
+    }
+    const h = await derivar(senha, u ? u.salt : novoSalt());   // sempre calcula, para não revelar se o usuário existe
+    if (!u || h !== u.hash) { registrarFalha(); return msg('Usuário ou senha incorretos.'); }
+    zerarFalhas();
+    if (u.status === 'aprovado') { guardarLocal(id, u); return liberar({ tipo: 'usuario', usuario: u.usuario, id }); }
+    if (u.status === 'recusado') return ver('recusado');
+    if (u.status !== 'aguardando') {
+      await gravarUsuario(id, { status: 'aguardando', pedidoEm: Date.now() });
+      avisarAdmin(u.usuario);
+    }
+    esperar(id, u);
+  } catch (e) {
+    msg('Não foi possível entrar agora. Confira a internet e tente de novo.');
+  } finally { ocupado(false); }
+}
+
+function esperar(id, u) {
+  ver('aguardando', { nome: u.usuario });
+  const m = window._fbModules;
+  unsubEspera = m.onSnapshot(refUser(id), snap => {
+    const x = snap.exists() ? snap.data() : null; if (!x) return;
+    if (x.status === 'aprovado') { guardarLocal(id, x); liberar({ tipo: 'usuario', usuario: x.usuario, id }); }
+    else if (x.status === 'recusado') ver('recusado');
+  });
+}
+
+async function avisarAdmin(nome) {
+  if (!window.ADMIN_EMAIL || !emailConfigurado()) return;
+  try { await enviarEmail(window.ADMIN_EMAIL, 'Pedido de acesso ao app', `${nome} quer entrar no app Agentes Fiscais de Obras e Posturas.\n\nAbra o app e toque no ícone de confirmações (✅) para aceitar ou recusar.`); } catch (e) {}
+}
+
+/* ─────────── cadastro ─────────── */
+function validarSenhas(s1, s2) {
+  if (s1.length < 6) return 'A senha precisa ter pelo menos 6 caracteres.';
+  if (s1 !== s2) return 'A confirmação da senha não é igual à senha.';
+  return '';
+}
+
+async function cadastro() {
+  const nome = $('cdUser').value.trim(), id = normUser(nome), email = normEmail($('cdEmail').value);
+  const s1 = $('cdS1').value, s2 = $('cdS2').value;
+  if (!nome || !email || !s1 || !s2) return msg('Preencha todos os campos.');
+  if (!userValido(id)) return msg('Usuário: de 3 a 24 caracteres, só letras, números, ponto, traço e sublinhado (sem espaço).');
+  if (!emailValido(email)) return msg('Digite um e-mail válido.');
+  const e = validarSenhas(s1, s2); if (e) return msg(e);
+  ocupado(true, 'Criando a conta…');
+  try {
+    if (!(await fbPronto())) return msg('Sem conexão com o servidor.');
+    if (await lerUsuario(id)) return msg('Esse nome de usuário já existe. Escolha outro.');
+    if (await emailJaUsado(email)) return msg('Esse e-mail já tem uma conta. Use "Esqueci a senha" se precisar.');
+    const salt = novoSalt(), hash = await derivar(s1, salt);
+    await gravarUsuario(id, { usuario: nome, email, salt, hash, status: 'novo', criado: Date.now() });
+    ver('criada', { user: id });
+  } catch (er) {
+    msg('Não foi possível criar a conta agora. Tente de novo.');
+  } finally { ocupado(false); }
+}
+
+/* ─────────── recuperar a senha ─────────── */
+async function recuperar() {
+  const id = normUser($('rcUser').value), email = normEmail($('rcEmail').value);
+  if (!id || !email) return msg('Preencha o usuário e o e-mail.');
+  if (!emailValido(email)) return msg('Digite um e-mail válido.');
+  ocupado(true, 'Conferindo…');
+  try {
+    if (!(await fbPronto())) return msg('Sem conexão com o servidor.');
+    const u = await lerUsuario(id);
+    if (!u || normEmail(u.email) !== email) return msg('Usuário e e-mail não conferem.');
+    pend = { tipo: 'rec', id };
+    ver('recCodigo');
+  } catch (e) { msg('Não foi possível conferir agora. Tente de novo.'); }
+  finally { ocupado(false); }
+}
+
+async function redefinir() {
+  if (!pend || pend.tipo !== 'rec') return ver('recuperar');
+  const s1 = $('rcS1').value, s2 = $('rcS2').value;
+  if (!s1 || !s2) return msg('Preencha todos os campos.');
+  const e = validarSenhas(s1, s2); if (e) return msg(e);
+  ocupado(true, 'Salvando a senha nova…');
+  try {
+    const salt = novoSalt(), hash = await derivar(s1, salt);
+    await gravarUsuario(pend.id, { salt, hash });     // mantém o status (aprovado etc.)
+    const c = cacheLocal(); delete c[pend.id]; lsSet('lg_cache', JSON.stringify(c));
+    pend = null;
+    ver('entrar', { nota: '✅ Senha alterada! Entre com a senha nova.' });
+  } catch (er) { msg('Não foi possível salvar agora. Tente de novo.'); }
+  finally { ocupado(false); }
+}
+
+/* ─────────── administrador: aba de confirmações ─────────── */
+function ouvirPedidos() {
+  try {
+    const m = window._fbModules; if (!m || !m.where) return;
+    let antes = -1;
+    unsubPedidos = m.onSnapshot(m.query(m.collection(window._db, COL), m.where('status', '==', 'aguardando')), snap => {
+      const n = snap.docs ? snap.docs.length : 0;
+      const b = $('cfBadge'); if (b) { b.textContent = n; b.style.display = n ? '' : 'none'; }
+      if (antes >= 0 && n > antes && window.toast) toast('🔔 Novo pedido de acesso! Toque em ✅ Confirmações.');
+      antes = n;
+    }, () => {});
+  } catch (e) {}
+}
+
+function abrirConfirmacoes() {
+  if (window.SESSAO && window.SESSAO.tipo === 'admin') return listaConfirmacoes();
+  abrirModal('🔒 Confirmações de acesso', `
+    <p style="color:#555;margin-bottom:12px">Digite a senha do administrador para continuar:</p>
+    <input type="password" id="cfSenha" placeholder="Senha de administrador" onkeydown="if(event.key==='Enter')LG.confirmarAdminCf()"/>
+    <div id="cfErro" class="erro-msg"></div>
+    <div class="btn-row"><button class="btn btn-gray" onclick="fecharModal()">Cancelar</button><button class="btn btn-blue" onclick="LG.confirmarAdminCf()">Entrar</button></div>`);
+  setTimeout(() => { const i = $('cfSenha'); if (i) i.focus(); }, 100);
+}
+let _cfTent = 0;
+async function confirmarAdminCf() {
+  const v = $('cfSenha').value;
+  if ((await sha256(v)) === hashAtual()) { _cfTent = 0; return listaConfirmacoes(); }
+  _cfTent++;
+  if (_cfTent >= 3) { _cfTent = 0; fecharModal(); if (window.toast) toast('❌ Máximo de tentativas atingido.'); return; }
+  $('cfErro').textContent = `Senha incorreta. ${3 - _cfTent} tentativa(s) restante(s).`;
+  $('cfSenha').value = '';
+}
+
+const quando = t => { try { return new Date(t).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); } catch (e) { return ''; } };
+async function listaConfirmacoes() {
+  abrirModal('✅ Confirmações de acesso', '<p style="color:#777">Carregando…</p>');
+  let docs = [];
+  try {
+    const m = window._fbModules;
+    const s = await m.getDocs(m.collection(window._db, COL));
+    docs = s.docs.map(d => ({ id: d.id || (d.ref && d.ref.id), ...d.data() }));
+  } catch (e) { abrirModal('✅ Confirmações de acesso', '<p class="erro-msg">Não foi possível carregar. Confira a internet.</p>'); return; }
+  const por = st => docs.filter(u => u.status === st).sort((a, b) => (b.pedidoEm || b.criado || 0) - (a.pedidoEm || a.criado || 0));
+  const item = (u, bt) => `<div class="cf-item"><div class="cf-nome"><b>${esc(u.usuario)}</b><small>${esc(u.email || '')}${u.pedidoEm ? ' · pediu em ' + quando(u.pedidoEm) : ''}</small></div><div class="cf-btns">${bt}</div></div>`;
+  const aceitar = u => `<button class="cf-ok" onclick="LG.decidir('${esc(u.id)}','aprovado')">✅ Aceitar</button>`;
+  const recusar = u => `<button class="cf-no" onclick="LG.decidir('${esc(u.id)}','recusado')">❌ Recusar</button>`;
+  const aguard = por('aguardando'), apr = por('aprovado'), rec = por('recusado'), novos = por('novo');
+  const sec = (t, h) => `<div class="cf-sec">${t}</div>${h}`;
+  let h = sec(`⏳ Querem entrar (${aguard.length})`, aguard.length ? aguard.map(u => item(u, aceitar(u) + recusar(u))).join('') : '<div class="cf-vazio">Nenhum pedido no momento.</div>');
+  if (apr.length) h += sec(`👥 Com acesso (${apr.length})`, apr.map(u => item(u, `<button class="cf-no" onclick="LG.decidir('${esc(u.id)}','recusado')">Remover acesso</button>`)).join(''));
+  if (rec.length) h += sec(`🚫 Recusados (${rec.length})`, rec.map(u => item(u, aceitar(u))).join(''));
+  if (novos.length) h += `<div class="cf-vazio" style="margin-top:12px">${novos.length} conta(s) criada(s) que ainda não tentaram entrar.</div>`;
+  abrirModal('✅ Confirmações de acesso', h);
+}
+async function decidir(id, status) {
+  try {
+    await gravarUsuario(id, { status, decididoEm: Date.now() });
+    if (window.toast) toast(status === 'aprovado' ? '✅ Acesso liberado.' : '❌ Acesso negado.');
+  } catch (e) { if (window.toast) toast('Não foi possível salvar. Tente de novo.'); }
+  listaConfirmacoes();
+}
+
+/* ─────────── sair e início ─────────── */
+function sair() { if (confirm('Sair do app?')) location.reload(); }
+
+window.LG = {
+  ver, entrar, entrarAdmin, cadastro, recuperar, redefinir,
+  abrirConfirmacoes, confirmarAdminCf, decidir, sair,
+  aba(q) {
+    $('lgAbaU').classList.toggle('ativo', q === 'u'); $('lgAbaA').classList.toggle('ativo', q === 'a');
+    $('lgFormU').hidden = q !== 'u'; $('lgFormA').hidden = q !== 'a';
+    msg(''); const i = $(q === 'u' ? 'lgUser' : 'lgSenhaA'); if (i) i.focus();
+  }
+};
+
+// link compartilhado (?prc=44433 ou ?quadra=44433-21-27): guarda para abrir depois do login
+try {
+  const q = new URLSearchParams(location.search);
+  const prc = q.get('prc'), quadra = q.get('quadra');
+  if (quadra && /^\d{5}-\d{2}-\d{2}$/.test(quadra)) linkPendente = { quadra };
+  else if (prc && /^\d{5}$/.test(prc)) linkPendente = { prc };
+  if (linkPendente) history.replaceState(null, '', location.pathname);
+} catch (e) {}
+
+montar();
+ver('entrar');
+})();
