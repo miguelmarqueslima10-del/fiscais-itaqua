@@ -367,7 +367,7 @@ function corpoPrc(c) {
   }
   let h = info
     ? `<div class="m-visor"><div class="m-visor-area" id="visorPrc"></div>
-        <div class="m-visor-barra"><button onclick="zoomV('visorPrc',1.4)">＋</button><button onclick="zoomV('visorPrc',1/1.4)">－</button><button onclick="girarV('visorPrc')" title="Girar o arquivo">⟳</button><button onclick="abrirExterno('visorPrc')">↗</button></div></div>`
+        <div class="m-visor-barra"><button onclick="zoomV('visorPrc',1.4)">＋</button><button onclick="zoomV('visorPrc',1/1.4)">－</button><button onclick="girarV('visorPrc')" title="Girar o arquivo">⟳</button><button onclick="compartilhar('prc')" title="Compartilhar">📤</button><button onclick="abrirExterno('visorPrc')">↗</button></div></div>`
     : `<div class="m-visor"><div class="m-vazio" style="color:#ddd">O arquivo do mapa da PRC ${p} ainda não foi enviado.</div></div>`;
   h += `<div class="m-sec">📍 Quadrantes — toque para ver as quadras</div><div class="m-quads">`;
   QUAD_GRADE.forEach(k => {
@@ -397,6 +397,7 @@ window.escolherQuadrante = function (k) {
 // ─────────────── TELA DA QUADRA ───────────────
 window.abrirQuadra = function (id) {
   const q = BYID.get(id); if (!q) return;
+  window._quadraAtual = id;
   $('quadraTela').classList.add('aberta');
   inscMostrar(true);
   $('quadraTitulo').textContent = 'Quadra ' + id;
@@ -418,11 +419,62 @@ window.abrirQuadra = function (id) {
   mostrarNoVisor(area, q.arqs[0]);
 };
 window.abrirZoneamento = function () {
+  window._quadraAtual = null;
   $('quadraTela').classList.add('aberta');
   inscMostrar(false);
   $('quadraTitulo').textContent = 'Mapa de Zoneamento';
   $('quadraAbas').style.display = 'none';
   mostrarNoVisor($('visorQuadra'), { f: 'zoneamento.webp', loc: true });
+};
+
+// ─────────────── COMPARTILHAR PRC / PLANTA QUADRA ───────────────
+const baseSite = () => window.SITE_URL || (location.origin + location.pathname.replace(/[^/]*$/, ''));
+let _compart = null;
+window.compartilhar = function (tipo) {
+  let id, area, titulo, param;
+  if (tipo === 'prc') { id = tela && tela.prc; area = $('visorPrc'); titulo = 'PRC ' + id; param = 'prc=' + id; }
+  else { id = window._quadraAtual; area = $('visorQuadra'); titulo = 'Quadra ' + id; param = 'quadra=' + id; }
+  if (!id) { toast('Abra uma PRC ou uma planta de quadra para compartilhar.'); return; }
+  _compart = { titulo, url: baseSite() + '?' + param, arq: area && area._arq, area };
+  abrirModal('📤 Compartilhar', `
+    <p style="font-size:14px;color:#555;margin-bottom:12px"><b>${esc(titulo)}</b></p>
+    <button class="bairro-opcao" onclick="compartilharLink()"><span class="ic">🔗</span><div>Enviar o link<small>Quem receber abre direto nesta ${tipo === 'prc' ? 'PRC' : 'planta'} (precisa entrar no app)</small></div></button>
+    <button class="bairro-opcao" onclick="compartilharArquivo()"><span class="ic">📎</span><div>Enviar o arquivo<small>${tipo === 'prc' ? 'Imagem do mapa' : 'PDF ou imagem da planta'}, para WhatsApp, e-mail etc.</small></div></button>`);
+};
+window.compartilharLink = async function () {
+  const c = _compart; if (!c) return;
+  fecharModal();
+  const texto = c.titulo + ' · Agentes Fiscais de Obras e Posturas';
+  try { if (navigator.share) { await navigator.share({ title: c.titulo, text: texto, url: c.url }); return; } } catch (e) { if (e && e.name === 'AbortError') return; }
+  try { await navigator.clipboard.writeText(c.url); toast('🔗 Link copiado. Cole onde quiser enviar.'); }
+  catch (e) { abrirModal('🔗 Link', `<p style="font-size:13px;word-break:break-all;user-select:all">${esc(c.url)}</p><p class="d-nota">Selecione e copie o link acima.</p>`); }
+};
+window.compartilharArquivo = async function () {
+  const c = _compart; if (!c) return;
+  const url = c.area && c.area.dataset.url;
+  if (!url || !c.arq) { toast('Este arquivo ainda não está disponível.'); return; }
+  try {
+    toast('Preparando o arquivo…');
+    const blob = await (await fetch(url)).blob();
+    const ext = ((c.arq.f.match(/\.(\w+)$/) || [])[1] || 'pdf').toLowerCase();
+    const tipoMime = blob.type || (ext === 'pdf' ? 'application/pdf' : 'image/' + (ext === 'jpg' ? 'jpeg' : ext));
+    const file = new File([blob], c.titulo.replace(/\s+/g, '_') + '.' + ext, { type: tipoMime });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      fecharModal();
+      await navigator.share({ files: [file], title: c.titulo });
+    } else toast('Este aparelho não envia arquivos daqui. Use "Enviar o link".');
+  } catch (e) { if (!e || e.name !== 'AbortError') toast('Não foi possível enviar o arquivo. Tente o link.'); }
+};
+// Abre direto numa PRC/quadra a partir de um link compartilhado (?prc=44433 ou ?quadra=44433-21-27)
+window.abrirLink = function (p) {
+  if (!p) return;
+  const prc = p.quadra ? p.quadra.split('-')[0] : p.prc;
+  if (!/^\d{5}$/.test(prc || '')) return;
+  if (p.quadra && !/^\d{5}-\d{2}-\d{2}$/.test(p.quadra)) return;
+  (IDX ? Promise.resolve() : carregarIndice()).then(() => {
+    abrirPrc(prc);
+    if (p.quadra) abrirQuadra(p.quadra);
+  }).catch(() => {});
 };
 window.fecharQuadra = () => { $('quadraTela').classList.remove('aberta'); inscMostrar(false); };
 
