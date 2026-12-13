@@ -147,7 +147,7 @@ function ver(nome, d) {
       <input id="cdS2" type="password" autocomplete="new-password" ${enter('LG.cadastro()')}>
       <label>Foto de perfil (opcional)</label>
       <div class="lg-foto"><span id="cdFotoPrev" class="av grande">👤</span>
-        <label class="lg-btn cinza lg-arq">📷 Escolher foto<input id="cdFoto" type="file" accept="image/*" onchange="LG.fotoEscolhida(this,'cdFotoPrev')"></label></div>
+        <div class="ft-botoes"><label class="lg-btn cinza lg-arq">🖼 Galeria<input id="cdFoto" type="file" accept="image/*" onchange="LG.fotoEscolhida(this,'cdFotoPrev')"></label><label class="lg-btn cinza lg-arq">📸 Tirar foto<input id="cdFotoCam" type="file" accept="image/*" capture="user" onchange="LG.fotoEscolhida(this,'cdFotoPrev')"></label></div></div>
       <button class="lg-btn" onclick="LG.cadastro()">Confirmar</button>
       <div class="lg-links"><a onclick="LG.ver('entrar')">← Voltar ao login</a></div>
       <div id="lgMsg" class="lg-msg"></div>`,
@@ -319,6 +319,29 @@ function ftGerar() {   // recorta o que está dentro do círculo e reduz para 16
   c.getContext('2d').drawImage(ft.im, -ft.ox / sc, -ft.oy / sc, FT_BOX / sc, FT_BOX / sc, 0, 0, 160, 160);
   return c.toDataURL('image/jpeg', 0.82);
 }
+let ftStream = null;
+function ftParar() {
+  if (ftStream) { try { ftStream.getTracks().forEach(t => t.stop()); } catch (e) {} ftStream = null; }
+  const v = $('ftVideo'); if (v) v.remove();
+  const bt = $('ftCamBt'); if (bt) { bt.textContent = '📸 Tirar foto agora'; bt.setAttribute('onclick', 'LG.ftCamera()'); }
+}
+async function ftCamera() {
+  // celular: abre o app da câmera; computador: usa a webcam
+  if (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) { const i = $('ftCam'); if (i) i.click(); return; }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { if (window.toast) toast('Este aparelho não deixa usar a câmera aqui. Escolha da galeria.'); return; }
+  try {
+    ftStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false });
+    const v = document.createElement('video'); v.id = 'ftVideo'; v.autoplay = true; v.muted = true; v.setAttribute('playsinline', '');
+    v.srcObject = ftStream; $('ftBox').appendChild(v);
+    const bt = $('ftCamBt'); bt.textContent = '📸 Capturar'; bt.setAttribute('onclick', 'LG.ftCapturar()');
+  } catch (e) { ftParar(); if (window.toast) toast('Não foi possível abrir a câmera. Permita o acesso ou escolha da galeria.'); }
+}
+function ftCapturar() {
+  const v = $('ftVideo'); if (!v || !v.videoWidth) return;
+  const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight;
+  const x = c.getContext('2d'); x.translate(c.width, 0); x.scale(-1, 1); x.drawImage(v, 0, 0);   // espelhado, como na tela
+  c.toBlob(bl => { ftParar(); if (bl) ftCarregar(URL.createObjectURL(bl), true); }, 'image/jpeg', 0.92);
+}
 function fotoCarregar(inp) {
   const f = inp.files && inp.files[0]; if (!f) return;
   if (!/^image\//.test(f.type)) { if (window.toast) toast('Escolha uma imagem.'); return; }
@@ -326,12 +349,13 @@ function fotoCarregar(inp) {
 }
 function abrirFoto() {
   const s = window.SESSAO; if (!s) return;
-  fotoNova = null; ft = null;
+  ftParar(); fotoNova = null; ft = null;
   abrirModal('📷 Foto de perfil', `
     <div id="ftBox" class="ft-box"><img id="ftImg" alt="" style="display:none"><span id="ftVazio" class="ft-vazio">${esc((nomeSessao(s)[0] || '?').toUpperCase())}</span></div>
     <p class="lg-nota" style="text-align:center;margin:8px 0 2px">Arraste a foto para posicionar e use a barra para aproximar.</p>
     <input id="ftZoom" type="range" min="1" max="4" step="0.01" value="1" disabled oninput="LG.ftZoom(this.value)" style="width:100%">
-    <label class="lg-btn cinza lg-arq" style="margin:10px auto 0;max-width:260px">📷 Escolher outra foto<input type="file" accept="image/*" onchange="LG.fotoCarregar(this)"></label>
+    <div class="ft-botoes"><label class="lg-btn cinza lg-arq">🖼 Escolher da galeria<input type="file" accept="image/*" onchange="LG.fotoCarregar(this)"></label><button id="ftCamBt" type="button" class="lg-btn cinza" onclick="LG.ftCamera()">📸 Tirar foto agora</button></div>
+    <input id="ftCam" type="file" accept="image/*" capture="user" hidden onchange="LG.fotoCarregar(this)">
     <p style="color:#777;font-size:12px;text-align:center;margin-top:8px">${s.tipo === 'usuario' ? 'A foto fica salva na sua conta.' : (s.tipo === 'admin' && s.id ? 'A foto fica salva no seu registro de administrador.' : 'A foto fica salva só neste aparelho.')}</p>
     <div class="btn-row"><button class="btn btn-gray" onclick="LG.fotoRemover()">Remover</button><button class="btn btn-blue" onclick="LG.fotoSalvar()">Salvar</button></div>`);
   ftArrastar();
@@ -339,10 +363,11 @@ function abrirFoto() {
 }
 async function fotoSalvar() {
   const s = window.SESSAO; if (!s) return;
+  ftParar();
   if (fotoNova === null || !ft) { fecharModal(); return; }
   await gravarFoto(s, ftGerar());
 }
-async function fotoRemover() { const s = window.SESSAO; if (s) await gravarFoto(s, ''); }
+async function fotoRemover() { ftParar(); const s = window.SESSAO; if (s) await gravarFoto(s, ''); }
 async function gravarFoto(s, d) {
   try {
     if (s.tipo === 'usuario') await gravarUsuario(s.id, { foto: d });
@@ -369,7 +394,7 @@ function olhos() {
     w.appendChild(b);
   });
 }
-try { new MutationObserver(olhos).observe(document.body, { childList: true, subtree: true }); } catch (e) {}
+try { new MutationObserver(() => { olhos(); if (ftStream && !$('ftBox')) ftParar(); }).observe(document.body, { childList: true, subtree: true }); } catch (e) {}
 
 function cacheLocal() { try { return JSON.parse(lsGet('lg_cache', '{}')); } catch (e) { return {}; } }
 function guardarLocal(id, u) { const c = cacheLocal(); c[id] = { usuario: u.usuario, salt: u.salt, hash: u.hash }; lsSet('lg_cache', JSON.stringify(c)); }
@@ -591,7 +616,7 @@ function sair() { if (confirm('Sair do app?')) location.reload(); }
 
 window.LG = {
   ver, entrar, entrarAdmin, entrarSenior, admRemover, admRestaurar, admExcluir, cadastro, recuperar, redefinir, excluir,
-  foto: abrirFoto, fotoEscolhida, fotoCarregar, ftZoom, fotoSalvar, fotoRemover,
+  foto: abrirFoto, fotoEscolhida, fotoCarregar, ftZoom, ftCamera, ftCapturar, fotoSalvar, fotoRemover,
   abrirConfirmacoes, confirmarAdminCf, decidir, sair,
   aba(q) {
     $('lgAbaU').classList.toggle('ativo', q === 'u'); $('lgAbaA').classList.toggle('ativo', q === 'a'); $('lgAbaS').classList.toggle('ativo', q === 's');

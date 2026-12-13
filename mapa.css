@@ -171,3 +171,11 @@ body.bloqueado{overflow:hidden}
 .ft-box{width:220px;height:220px;border-radius:50%;overflow:hidden;position:relative;margin:4px auto 0;background:#0D3B66;touch-action:none;cursor:grab;box-shadow:0 0 0 3px #fff,0 0 0 5px #C5CEDB}
 .ft-box img{position:absolute;max-width:none;user-select:none;-webkit-user-drag:none;pointer-events:none}
 .ft-vazio{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#fff;font-size:80px;font-weight:700}
+
+.ft-botoes{display:flex;gap:8px;margin-top:10px}
+.ft-botoes .lg-btn{flex:1;margin:0;padding:10px 6px;font-size:13px}
+.lg-foto{align-items:flex-start}
+.lg-foto .ft-botoes{flex-direction:column;flex:1;margin-top:0}
+.ft-box video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1);background:#000}
+.ft-botoes .lg-btn,.ft-botoes .lg-btn.cinza{background:#E8EDF3;color:#0D3B66;border:1px solid #C5CEDB;font-weight:700}
+.ft-botoes .lg-btn:active{background:#D5DDE8}
